@@ -44,31 +44,46 @@ class RecorderService : Service(), SensorEventListener {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var started = false
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP) {
-            Store.setActiveId(this, 0L)
-            stopSelf()
-            return START_NOT_STICKY
+        // Služba běží, dokud se nahrává nebo sdílí poloha; po restartu systémem se stav čte z nastavení.
+        when (intent?.action) {
+            START -> if (Store.activeId(this) == 0L) {
+                Store.setActiveId(this, System.currentTimeMillis())
+                if (Group.code.value.isNotEmpty()) Group.sharing = true
+            }
+            STOP -> { Store.setActiveId(this, 0L); Group.sharing = false }
         }
-        if (id != 0L) return START_STICKY
-        // Po restartu systémem (intent == null) pokračuje rozdělané lyžování.
-        id = Store.activeId(this).takeIf { it != 0L } ?: System.currentTimeMillis()
+        val active = Store.activeId(this)
+        val text = if (active != 0L) "Zaznamenávám lyžování" else "Sdílím polohu se skupinou"
         try {
             ServiceCompat.startForeground(
-                this, 1, notification("Zaznamenávám lyžování"),
+                this, 1, notification(text),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0,
             )
         } catch (e: Exception) {
             stopSelf()
             return START_NOT_STICKY
         }
-        Store.setActiveId(this, id)
-        points.clear()
-        points.addAll(Store.load(this, id))
-        lastMoveAt = System.currentTimeMillis()
-        Live.recording.value = true
-        publish()
+        if (active == 0L && !Group.sharing) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (active != id) {
+            if (id != 0L) publish()
+            id = active
+            points.clear()
+            if (id != 0L) { points.addAll(Store.load(this, id)); publish() }
+        }
+        Live.recording.value = id != 0L
+        if (!started) begin()
+        return START_STICKY
+    }
 
+    private fun begin() {
+        started = true
+        lastMoveAt = System.currentTimeMillis()
         fused = LocationServices.getFusedLocationProviderClient(this)
         sensors = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let {
@@ -77,7 +92,6 @@ class RecorderService : Service(), SensorEventListener {
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "skigroup:rec").apply { acquire(14 * 3600_000L) }
         request(when (Store.mode(this)) { GpsMode.LOW -> 10_000L; else -> 1_000L })
-        return START_STICKY
     }
 
     @SuppressLint("MissingPermission")
@@ -95,7 +109,7 @@ class RecorderService : Service(), SensorEventListener {
     }
 
     private fun onFix(l: Location) {
-        if (l.accuracy > 40) return
+        if (l.accuracy > 100) return
         val gpsAlt = if (l.hasAltitude()) l.altitude else points.lastOrNull()?.alt ?: 0.0
         // Barometr měří změny výšky přesně, GPS ho jen pomalu srovnává na skutečnou nadmořskou výšku.
         val alt = baroAlt?.let { b ->
@@ -104,11 +118,12 @@ class RecorderService : Service(), SensorEventListener {
             b + off
         } ?: gpsAlt
         val p = Pt(System.currentTimeMillis(), l.latitude, l.longitude, alt, l.speed.toDouble(), l.accuracy.toDouble())
-        points.add(p)
-        Store.append(this, id, p)
         Live.last.value = p
+        Group.publish(p)
+        if (id != 0L && l.accuracy <= 40) { points.add(p); Store.append(this, id, p) }
+        else if (id == 0L) { points.add(p); if (points.size > 60) points.removeAt(0) }
         if (p.speed > 1.0) lastMoveAt = p.t
-        if (p.t - lastStatsAt >= 5_000) publish()
+        if (id != 0L && p.t - lastStatsAt >= 5_000) publish()
         if (Store.mode(this) == GpsMode.AUTO) adapt(p)
     }
 
@@ -132,7 +147,7 @@ class RecorderService : Service(), SensorEventListener {
         val anchor = baroAnchor ?: alt.also { baroAnchor = it }
         if (abs(alt - anchor) > 6) {
             baroAnchor = alt
-            if (id != 0L && interval > 6_000 && Store.mode(this) == GpsMode.AUTO) {
+            if (interval > 6_000 && Store.mode(this) == GpsMode.AUTO) {
                 lastMoveAt = System.currentTimeMillis()
                 request(1_000L)
             }
@@ -162,15 +177,19 @@ class RecorderService : Service(), SensorEventListener {
     }
 
     override fun onDestroy() {
-        if (id != 0L) {
+        if (started) {
             fused.removeLocationUpdates(callback)
             sensors.unregisterListener(this)
             wake?.takeIf { it.isHeld }?.release()
-            publish()
+            if (id != 0L) publish()
         }
         Live.recording.value = false
         super.onDestroy()
     }
 
-    companion object { const val STOP = "stop" }
+    companion object {
+        const val START = "start"
+        const val STOP = "stop"
+        const val REFRESH = "refresh"
+    }
 }

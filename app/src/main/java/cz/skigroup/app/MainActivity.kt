@@ -34,10 +34,23 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        Group.foreground = true
+        Group.online(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Group.foreground = false
+        // Bez běžícího záznamu a sdílení se spojení zavře, ať nežere baterii.
+        if (Store.activeId(this) == 0L && !Group.sharing) Group.online(false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Rozdělané lyžování po zavření aplikace systémem pokračuje.
-        if (Store.activeId(this) != 0L && !Live.recording.value && hasLocation(this)) startRecording(this)
+        if ((Store.activeId(this) != 0L || Group.sharing) && hasLocation(this)) service(this, RecorderService.REFRESH)
         setContent {
             val colors = if (isSystemInDarkTheme())
                 darkColorScheme(primary = Color(0xFF7CC0FF), secondary = Color(0xFFFF8A3D))
@@ -47,15 +60,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun hasLocation(c: Context) =
+fun hasLocation(c: Context) =
     c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-private fun startRecording(c: Context) {
-    c.startForegroundService(Intent(c, RecorderService::class.java))
-}
-
-private fun date(t: Long, pattern: String) = SimpleDateFormat(pattern, Locale("cs")).format(Date(t))
-private fun km(m: Double) = String.format(Locale("cs"), "%.1f km", m / 1000)
+fun date(t: Long, pattern: String) = SimpleDateFormat(pattern, Locale("cs")).format(Date(t))
+fun km(m: Double) = String.format(Locale("cs"), "%.1f km", m / 1000)
 private fun num(v: Double) = String.format(Locale("cs"), "%.0f", v)
 private fun duration(ms: Long) = "${ms / 3_600_000} h ${ms / 60_000 % 60} min"
 
@@ -63,10 +72,12 @@ private fun duration(ms: Long) = "${ms / 3_600_000} h ${ms / 60_000 % 60} min"
 private fun App() {
     var tab by remember { mutableIntStateOf(0) }
     var openDay by remember { mutableStateOf<Long?>(null) }
+    var folder by remember { mutableStateOf("") }
+    var focus by remember { mutableStateOf<String?>(null) }
     Scaffold(bottomBar = {
         NavigationBar {
-            listOf("⛷" to "Lyžování", "🗺" to "Mapa", "📅" to "Dny", "⚙" to "Nastavení").forEachIndexed { i, (icon, name) ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i; openDay = null },
+            listOf("⛷" to "Lyžuj", "🗺" to "Mapa", "👥" to "Skupina", "📅" to "Dny", "⚙" to "Víc").forEachIndexed { i, (icon, name) ->
+                NavigationBarItem(selected = tab == i, onClick = { tab = i; openDay = null; focus = null },
                     icon = { Text(icon, fontSize = 20.sp) }, label = { Text(name) })
             }
         }
@@ -74,8 +85,9 @@ private fun App() {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
                 0 -> Ski()
-                1 -> MapTab(Live.points.value, Live.last.value)
-                2 -> openDay?.let { DayDetail(it) { openDay = null } } ?: Days { openDay = it }
+                1 -> MapTab(Live.points.value, Live.last.value, true, focus)
+                2 -> GroupScreen { focus = it; tab = 1 }
+                3 -> openDay?.let { DayDetail(it) { openDay = null } } ?: Days(folder, { folder = it }) { openDay = it }
                 else -> SettingsTab()
             }
         }
@@ -115,7 +127,7 @@ private fun Ski() {
     var denied by remember { mutableStateOf(false) }
     val recording = Live.recording.value
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (hasLocation(context)) startRecording(context) else denied = true
+        if (hasLocation(context)) service(context, RecorderService.START) else denied = true
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Skigroup", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -151,35 +163,87 @@ private fun Ski() {
         text = { Text("Den se uloží do záložky Dny.") },
         confirmButton = { TextButton(onClick = {
             confirm = false
-            context.startService(Intent(context, RecorderService::class.java).setAction(RecorderService.STOP))
+            service(context, RecorderService.STOP)
         }) { Text("Ukončit") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Lyžovat dál") } },
     )
 }
 
 @Composable
-private fun MapTab(points: List<Pt>, here: Pt?) {
-    var picked by remember { mutableStateOf<Pt?>(null) }
+private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? = null, picked: Pt? = null, pick: ((Pt?) -> Unit)? = null) {
+    val context = LocalContext.current
+    var own by remember { mutableStateOf<Pt?>(null) }
+    val selected = if (pick != null) picked else own
+    var target by remember(focus) { mutableStateOf(focus) }
+    var newPin by remember { mutableStateOf<Triple<Double, Double, String>?>(null) }
+    var area by remember { mutableStateOf<DoubleArray?>(null) }
+    var status by remember { mutableStateOf("") }
+    val t = now()
+    val inGroup = group && Group.code.value.isNotEmpty()
+    val friends = if (inGroup) Group.members.value.filter { it.uid != Group.uid && it.lat != null } else emptyList()
+    val pins = if (inGroup) Group.pins.value else emptyList()
+    val markers = friends.map { Marker(it.uid, it.lat!!, it.lon!!, "${it.name} (${ago(it.t, t)})", "#7C3AED") } +
+        pins.map { Marker(it.id, it.lat, it.lon, it.title, "#E8701F") } +
+        listOfNotNull(selected?.let { Marker("sel", it.lat, it.lon, "", "#111827") })
+    val friend = friends.firstOrNull { it.uid == target }
+    val pin = pins.firstOrNull { it.id == target }
+    val goal = friend?.let { it.lat!! to it.lon!! } ?: pin?.let { it.lat to it.lon }
+    val guide = if (here != null && goal != null) here to here.copy(lat = goal.first, lon = goal.second) else null
     Box(Modifier.fillMaxSize()) {
-        TrackMap(points, here, Modifier.fillMaxSize()) { picked = it }
-        picked?.let {
-            Card(Modifier.align(Alignment.TopCenter).padding(12.dp).clickable { picked = null }) {
-                Text("${date(it.t, "H:mm:ss")}  •  ${num(it.speed * 3.6)} km/h  •  ${num(it.alt)} m", Modifier.padding(14.dp))
+        TrackMap(points, here, Modifier.fillMaxSize(), markers, guide,
+            onPick = { if (pick != null) pick(it) else own = it; target = null },
+            onMarker = { target = it },
+            onLongPress = { lat, lon, name -> if (inGroup) newPin = Triple(lat, lon, name) },
+            onArea = { area = it })
+        Column(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
+            selected?.let {
+                Card(Modifier.clickable { if (pick != null) pick(null) else own = null }) {
+                    Text("${date(it.t, "H:mm:ss")}  •  ${num(it.speed * 3.6)} km/h  •  ${num(it.alt)} m", Modifier.padding(12.dp))
+                }
             }
+            friend?.let {
+                Card(Modifier.clickable { target = null }) {
+                    Text(it.name + (here?.let { h -> ": " + distanceText(h, it.lat!!, it.lon!!) } ?: "") + "  •  ${ago(it.t, t)}", Modifier.padding(12.dp))
+                }
+            }
+            pin?.let { Card { PinBody(it); TextButton(onClick = { target = null }) { Text("Zavřít") } } }
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 36.dp)) {
+            if (status.isNotEmpty()) Card { Text(status, Modifier.padding(8.dp)) }
+            FilledTonalButton(onClick = {
+                val a = area
+                if (a == null || a[2] - a[0] > 0.3 || a[3] - a[1] > 0.45) status = "Nejdřív mapu víc přibliž."
+                else downloadOffline(context, a, "vybraná oblast") { status = it }
+            }) { Text("Stáhnout tento výřez") }
         }
     }
+    newPin?.let { NewPin(it.first, it.second, it.third) { newPin = null } }
 }
 
 @Composable
-private fun Days(open: (Long) -> Unit) {
+private fun Days(folder: String, setFolder: (String) -> Unit, open: (Long) -> Unit) {
     val context = LocalContext.current
     val active = if (Live.recording.value) Store.activeId(context) else 0L
     val days = remember(active) {
-        Store.ids(context).filter { it != active }.map { it to Analyzer.stats(Store.load(context, it)) }
+        Store.ids(context).filter { it != active }.map { Triple(it, Analyzer.stats(Store.load(context, it)), Store.folder(context, it)) }
     }
-    if (days.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Zatím tu není žádné lyžování.") }
+    val prefix = if (folder.isEmpty()) "" else "$folder/"
+    val inside = days.filter { it.third == folder || it.third.startsWith(prefix) }
+    val subfolders = inside.map { it.third }.filter { it != folder }.map { it.removePrefix(prefix).substringBefore("/") }.distinct().sorted()
+    if (folder.isNotEmpty()) BackHandler { setFolder(folder.substringBeforeLast("/", "")) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        items(days) { (id, s) ->
+        item {
+            if (folder.isNotEmpty()) TextButton(onClick = { setFolder(folder.substringBeforeLast("/", "")) }) { Text("‹ $folder") }
+            if (inside.isEmpty()) Text("Zatím tu není žádné lyžování.", Modifier.padding(top = 24.dp))
+            else Text("Souhrn: ${inside.size}× lyžování  •  ${km(inside.sumOf { it.second.skiM })}  •  max ${num(inside.maxOf { it.second.maxKmh })} km/h",
+                Modifier.padding(vertical = 12.dp), fontWeight = FontWeight.Bold)
+        }
+        items(subfolders) { name ->
+            OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { setFolder(prefix + name) }) {
+                Text("📁 $name", Modifier.padding(14.dp))
+            }
+        }
+        items(days.filter { it.third == folder }) { (id, s, _) ->
             ElevatedCard(Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable { open(id) }) {
                 Column(Modifier.padding(14.dp)) {
                     Text(date(id, "EEEE d. M. yyyy"), fontWeight = FontWeight.Bold)
@@ -194,25 +258,61 @@ private fun Days(open: (Long) -> Unit) {
 private fun DayDetail(id: Long, back: () -> Unit) {
     val context = LocalContext.current
     val points = remember(id) { Store.load(context, id) }
-    var showMap by remember { mutableStateOf(false) }
+    val stats = remember(id) { Analyzer.stats(points) }
+    var page by remember { mutableIntStateOf(0) }
+    var picked by remember { mutableStateOf<Pt?>(null) }
     var confirm by remember { mutableStateOf(false) }
+    var move by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val title = date(id, "EEEE d. M. yyyy")
+    val summary = listOf("Sjezdy" to "${stats.runs}", "Nalyžováno" to km(stats.skiM),
+        "Max. rychlost" to "${num(stats.maxKmh)} km/h", "Výškové metry" to "${num(stats.dropM)} m")
     BackHandler(onBack = back)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = back) { Text("‹ Zpět") }
-            TextButton(onClick = { showMap = !showMap }) { Text(if (showMap) "Statistiky" else "Mapa") }
-            TextButton(onClick = { confirm = true }) { Text("Smazat") }
+            Box {
+                TextButton(onClick = { menu = true }) { Text("Možnosti") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("Přesunout do složky") }, { menu = false; move = true })
+                    DropdownMenuItem({ Text("Sdílet obrázek") }, { menu = false; shareImage(context, title, summary, points) })
+                    if (Group.code.value.isNotEmpty()) DropdownMenuItem({ Text("Poslat do chatu skupiny") }, {
+                        menu = false; Group.send("$title: " + summary.joinToString { "${it.first} ${it.second}" })
+                    })
+                    DropdownMenuItem({ Text("Export GPX") }, { menu = false; exportGpx(context, id, points) })
+                    DropdownMenuItem({ Text("Smazat") }, { menu = false; confirm = true })
+                }
+            }
         }
-        if (showMap) MapTab(points, null)
-        else Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { StatGrid(Analyzer.stats(points)) }
+        TabRow(selectedTabIndex = page) {
+            listOf("Statistiky", "Grafy", "Mapa").forEachIndexed { i, n -> Tab(page == i, { page = i }, text = { Text(n) }) }
+        }
+        if (page == 2) MapTab(points, null, false, picked = picked, pick = { picked = it })
+        else Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            if (page == 0) StatGrid(stats) else {
+                Text("Klepni do grafu a bod uvidíš i na mapě.")
+                Graph("Rychlost v km/h", points, MaterialTheme.colorScheme.secondary, picked, { it.speed * 3.6 }) { picked = it }
+                Graph("Nadmořská výška v m", points, MaterialTheme.colorScheme.primary, picked, { it.alt }) { picked = it }
+                picked?.let { Text("${date(it.t, "H:mm:ss")}  •  ${num(it.speed * 3.6)} km/h  •  ${num(it.alt)} m", fontWeight = FontWeight.Bold) }
+            }
+        }
     }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text("Smazat toto lyžování?") },
-        text = { Text("Smazání nejde vrátit.") },
-        confirmButton = { TextButton(onClick = { Store.delete(context, id); back() }) { Text("Smazat") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Ponechat") } },
-    )
+    if (confirm) Confirm("Smazat toto lyžování?", "Smazání nejde vrátit.", "Smazat", { confirm = false }) { Store.delete(context, id); back() }
+    if (move) {
+        var path by remember { mutableStateOf(Store.folder(context, id)) }
+        val existing = remember { Store.ids(context).map { Store.folder(context, it) }.filter { it.isNotEmpty() }.distinct() }
+        AlertDialog(
+            onDismissRequest = { move = false }, title = { Text("Složka") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(path, { path = it }, label = { Text("Např. Lyže/Alpy 2027") }, singleLine = true)
+                    existing.forEach { TextButton(onClick = { path = it }) { Text(it) } }
+                }
+            },
+            confirmButton = { TextButton(onClick = { Store.setFolder(context, id, path); move = false }) { Text("Uložit") } },
+            dismissButton = { TextButton(onClick = { move = false }) { Text("Zrušit") } },
+        )
+    }
 }
 
 @Composable
@@ -233,6 +333,15 @@ private fun SettingsTab() {
         Text("Mapa bez internetu", fontWeight = FontWeight.Bold)
         Button(onClick = { downloadOffline(context) { offline = it } }) { Text("Stáhnout Szczyrk") }
         Text(offline)
+        Spacer(Modifier.height(24.dp))
+        var notify by remember { mutableStateOf(Group.notify) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Oznámení ze skupiny", fontWeight = FontWeight.Bold)
+                Text("Chodí, když běží lyžování nebo sdílení polohy. SOS se ukáže vždy.", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(notify, { notify = it; Group.notify = it })
+        }
         Spacer(Modifier.height(24.dp))
         Text("Baterie", fontWeight = FontWeight.Bold)
         Text("Aby Samsung záznam neukončil, otevři informace o aplikaci a u baterie zvol „Neomezeno“.")

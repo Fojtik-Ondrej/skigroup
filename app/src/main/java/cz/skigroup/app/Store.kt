@@ -16,7 +16,14 @@ object Store {
     fun load(c: Context, id: Long): List<Pt> =
         file(c, id).takeIf { it.exists() }?.readLines().orEmpty().mapNotNull { Pt.parse(it) }
     fun append(c: Context, id: Long, p: Pt) = file(c, id).appendText(p.csv() + "\n")
-    fun delete(c: Context, id: Long) { file(c, id).delete() }
+    fun delete(c: Context, id: Long) { file(c, id).delete(); setFolder(c, id, "") }
+
+    /** Složka dne jako cesta, např. "Lyže/Alpy 2027"; prázdná je hlavní. */
+    fun folder(c: Context, id: Long) = prefs(c).getString("folder_$id", "").orEmpty()
+    fun setFolder(c: Context, id: Long, path: String) {
+        val clean = path.split("/").map { it.trim() }.filter { it.isNotEmpty() }.joinToString("/")
+        prefs(c).edit().putString("folder_$id", clean).apply()
+    }
 
     fun mode(c: Context) = GpsMode.valueOf(prefs(c).getString("gps", GpsMode.AUTO.name)!!)
     fun setMode(c: Context, m: GpsMode) = prefs(c).edit().putString("gps", m.name).apply()

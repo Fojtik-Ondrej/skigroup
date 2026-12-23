@@ -14,6 +14,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import org.json.JSONArray
 import org.json.JSONObject
 import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -22,7 +23,9 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.offline.*
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -90,25 +93,30 @@ private fun downloadPistes(c: Context, b: DoubleArray) {
         f.put(JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", color))
             .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords)))
     }
+    pisteFile(c).takeIf { it.exists() }?.let {
+        val old = JSONObject(it.readText()).getJSONArray("features")
+        val known = (0 until f.length()).map { i -> f.getJSONObject(i).getJSONObject("geometry").toString() }.toHashSet()
+        for (i in 0 until old.length()) old.getJSONObject(i).let { o -> if (o.getJSONObject("geometry").toString() !in known) f.put(o) }
+    }
     pisteFile(c).writeText(collection(f))
 }
 
 /** Stáhne podklad mapy a sjezdovky pro Szczyrk. Zprávy o průběhu vrací na hlavním vlákně. */
-fun downloadOffline(c: Context, report: (String) -> Unit) {
+fun downloadOffline(c: Context, area: DoubleArray = SZCZYRK, label: String = "Szczyrk", report: (String) -> Unit) {
     MapLibre.getInstance(c)
     val main = Handler(Looper.getMainLooper())
     report("Stahuji sjezdovky…")
     Thread {
-        val pistes = runCatching { downloadPistes(c.applicationContext, SZCZYRK) }.isSuccess
+        val pistes = runCatching { downloadPistes(c.applicationContext, area) }.isSuccess
         main.post {
             val note = if (pistes) "" else " (sjezdovky se stáhnout nepodařilo, zkus to znovu)"
-            val bounds = LatLngBounds.from(SZCZYRK[2], SZCZYRK[3], SZCZYRK[0], SZCZYRK[1])
+            val bounds = LatLngBounds.from(area[2], area[3], area[0], area[1])
             val def = OfflineTilePyramidRegionDefinition(STYLE, bounds, 9.0, 15.0, c.resources.displayMetrics.density)
-            OfflineManager.getInstance(c).createOfflineRegion(def, "szczyrk".toByteArray(), object : OfflineManager.CreateOfflineRegionCallback {
+            OfflineManager.getInstance(c).createOfflineRegion(def, label.toByteArray(), object : OfflineManager.CreateOfflineRegionCallback {
                 override fun onCreate(offlineRegion: OfflineRegion) {
                     offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
                         override fun onStatusChanged(status: OfflineRegionStatus) {
-                            if (status.isComplete) report("Mapa Szczyrku je stažená$note")
+                            if (status.isComplete) report("Mapa je stažená: $label$note")
                             else report("Stahuji mapu… ${status.completedResourceCount} z ${status.requiredResourceCount}")
                         }
                         override fun onError(error: OfflineRegionError) = report("Chyba stahování: ${error.message}")
@@ -122,14 +130,36 @@ fun downloadOffline(c: Context, report: (String) -> Unit) {
     }.start()
 }
 
+data class Marker(val id: String, val lat: Double, val lon: Double, val label: String, val color: String)
+
+private fun markersJson(list: List<Marker>): String {
+    val f = JSONArray()
+    list.forEach {
+        f.put(JSONObject().put("type", "Feature")
+            .put("properties", JSONObject().put("id", it.id).put("label", it.label).put("color", it.color))
+            .put("geometry", JSONObject().put("type", "Point").put("coordinates", JSONArray().put(it.lon).put(it.lat))))
+    }
+    return collection(f)
+}
+
 @Composable
-fun TrackMap(points: List<Pt>, here: Pt?, modifier: Modifier = Modifier, onPick: (Pt?) -> Unit = {}) {
+fun TrackMap(
+    points: List<Pt>, here: Pt?, modifier: Modifier = Modifier,
+    markers: List<Marker> = emptyList(), guide: Pair<Pt, Pt>? = null,
+    onPick: (Pt?) -> Unit = {}, onMarker: (String) -> Unit = {},
+    onLongPress: (Double, Double, String) -> Unit = { _, _, _ -> },
+    onArea: (DoubleArray) -> Unit = {},
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var centered by remember { mutableStateOf(false) }
     val current by rememberUpdatedState(points)
+    val pick by rememberUpdatedState(onPick)
+    val marker by rememberUpdatedState(onMarker)
+    val longPress by rememberUpdatedState(onLongPress)
+    val area by rememberUpdatedState(onArea)
     val view = remember {
         MapLibre.getInstance(context)
         MapView(context).apply { onCreate(null) }
@@ -153,13 +183,27 @@ fun TrackMap(points: List<Pt>, here: Pt?, modifier: Modifier = Modifier, onPick:
     LaunchedEffect(Unit) {
         view.getMapAsync { m ->
             map = m
-            m.cameraPosition = org.maplibre.android.camera.CameraPosition.Builder()
-                .target(LatLng(49.715, 19.02)).zoom(12.0).build()
+            m.cameraPosition = CameraPosition.Builder().target(LatLng(49.715, 19.02)).zoom(12.0).build()
             m.addOnMapClickListener { at ->
-                val tap = Pt(0, at.latitude, at.longitude, 0.0, 0.0, 0.0)
-                val near = current.minByOrNull { Analyzer.distance(it, tap) }
-                onPick(near?.takeIf { Analyzer.distance(it, tap) < 60 })
+                val hit = m.queryRenderedFeatures(m.projection.toScreenLocation(at), "markers")
+                    .firstOrNull()?.getStringProperty("id")
+                if (hit != null) marker(hit) else {
+                    val tap = Pt(0, at.latitude, at.longitude, 0.0, 0.0, 0.0)
+                    val near = current.minByOrNull { Analyzer.distance(it, tap) }
+                    pick(near?.takeIf { Analyzer.distance(it, tap) < 60 })
+                }
                 true
+            }
+            m.addOnMapLongClickListener { at ->
+                // Název místa z mapy (restaurace apod.) se předvyplní do špendlíku.
+                val name = m.queryRenderedFeatures(m.projection.toScreenLocation(at))
+                    .firstOrNull { it.hasProperty("name") }?.getStringProperty("name").orEmpty()
+                longPress(at.latitude, at.longitude, name)
+                true
+            }
+            m.addOnCameraIdleListener {
+                val b = m.projection.visibleRegion.latLngBounds
+                area(doubleArrayOf(b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast))
             }
             m.setStyle(STYLE) { s ->
                 fun layer(id: String, width: Float, opacity: Float) {
@@ -170,19 +214,33 @@ fun TrackMap(points: List<Pt>, here: Pt?, modifier: Modifier = Modifier, onPick:
                 }
                 layer("pistes", 3f, 0.45f)
                 layer("track", 5f, 1f)
-                layer("me", 16f, 1f)
+                layer("guide", 2f, 1f)
+                s.addSource(GeoJsonSource("markers"))
+                s.addLayer(CircleLayer("markers", "markers").withProperties(
+                    circleColor(Expression.get("color")), circleRadius(10f),
+                    circleStrokeColor("#FFFFFF"), circleStrokeWidth(3f)))
+                s.addLayer(SymbolLayer("labels", "markers").withProperties(
+                    textField(Expression.get("label")), textFont(arrayOf("Noto Sans Regular")), textSize(13f),
+                    textOffset(arrayOf(0f, 1.6f)), textHaloColor("#FFFFFF"), textHaloWidth(2f),
+                    textAllowOverlap(true)))
                 pisteFile(context).takeIf { it.exists() }?.let { (s.getSource("pistes") as GeoJsonSource).setGeoJson(it.readText()) }
                 style = s
             }
         }
     }
-    LaunchedEffect(style, points, here) {
+    LaunchedEffect(style, points) {
+        (style?.getSource("track") as? GeoJsonSource)?.setGeoJson(trackJson(points))
+    }
+    LaunchedEffect(style, markers, here, guide) {
         val s = style ?: return@LaunchedEffect
-        (s.getSource("track") as? GeoJsonSource)?.setGeoJson(trackJson(points))
-        val me = here?.let { JSONArray().put(line(it, it.copy(lat = it.lat + 0.0000001), "#0B5CAD")) } ?: JSONArray()
-        (s.getSource("me") as? GeoJsonSource)?.setGeoJson(collection(me))
+        val all = markers + listOfNotNull(here?.let { Marker("me", it.lat, it.lon, "", "#0B5CAD") })
+        (s.getSource("markers") as? GeoJsonSource)?.setGeoJson(markersJson(all))
+        val g = guide?.let { JSONArray().put(line(it.first, it.second, "#D7263D")) } ?: JSONArray()
+        (s.getSource("guide") as? GeoJsonSource)?.setGeoJson(collection(g))
+    }
+    LaunchedEffect(style, points.isEmpty(), here == null) {
         val target = here ?: points.firstOrNull()
-        if (!centered && target != null) {
+        if (style != null && !centered && target != null) {
             map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(target.lat, target.lon), 14.0))
             centered = true
         }

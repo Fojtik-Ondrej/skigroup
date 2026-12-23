@@ -17,18 +17,27 @@ jobs:
       - name: Připravit podpisový klíč
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RAW_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/skigroup.jks"
+          PW=$(printf '%s' "$RAW_PASSWORD" | tr -d '[:space:]')
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/skigroup.jks" || true
+          if [ -n "$PW" ] && keytool -list -keystore "$RUNNER_TEMP/skigroup.jks" -storepass "$PW" -alias skigroup >/dev/null 2>&1; then
             echo "KEYSTORE_PATH=$RUNNER_TEMP/skigroup.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$PW" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Podpisový klíč nebo heslo v Secrets nesedí. APK se sestaví, ale nezveřejní."
           fi
       - name: Sestavit
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle :app:assembleRelease --stacktrace
       - name: Zveřejnit APK
+        if: env.KEYSTORE_PATH != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk Skigroup.apk
           gh release create "v0.1.${{ github.run_number }}" Skigroup.apk --title "Skigroup 0.1.${{ github.run_number }}" --notes "Automatické sestavení" --latest
+      - name: Upozornit na špatný klíč
+        if: env.KEYSTORE_PATH == ''
+        run: |
+          echo "::error::APK nebylo zveřejněno: zkontroluj KEYSTORE_PASSWORD a KEYSTORE_BASE64."
+          exit 1

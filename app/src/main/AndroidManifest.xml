@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application
+        android:name=".SkiApp"
         android:label="Skigroup"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"
@@ -19,5 +20,10 @@
             </intent-filter>
         </activity>
         <service android:name=".RecorderService" android:exported="false" android:foregroundServiceType="location" />
+        <receiver android:name=".VoteReceiver" android:exported="false" />
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="cz.skigroup.app.files"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/paths" />
+        </provider>
     </application>
 </manifest>

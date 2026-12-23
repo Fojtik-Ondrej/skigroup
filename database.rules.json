@@ -1,0 +1,20 @@
+{
+  "rules": {
+    "groups": {
+      "$code": {
+        ".read": "auth != null && data.child('members').child(auth.uid).exists()",
+        "members": { "$uid": { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.hasChildren(['name'])" } },
+        "meta": { ".write": "auth != null && root.child('groups').child($code).child('members').child(auth.uid).exists()" },
+        "loc": { "$uid": { ".write": "auth != null && auth.uid === $uid && root.child('groups').child($code).child('members').child(auth.uid).exists()" } },
+        "chat": {
+          ".write": "auth != null && root.child('groups').child($code).child('members').child(auth.uid).exists()",
+          "$id": { ".validate": "newData.child('uid').val() === auth.uid" }
+        },
+        "pins": {
+          ".write": "auth != null && root.child('groups').child($code).child('members').child(auth.uid).exists()",
+          "$id": { "votes": { "$uid": { ".validate": "$uid === auth.uid && newData.isBoolean()" } } }
+        }
+      }
+    }
+  }
+}

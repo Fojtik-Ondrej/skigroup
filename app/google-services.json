@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "578141109200",
+    "project_id": "skigroup-48c3c",
+    "storage_bucket": "skigroup-48c3c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:578141109200:android:a727985e4cc2e2771557d5",
+        "android_client_info": {
+          "package_name": "cz.skigroup.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCjXkP1VlYNKdWQhRQqbCGh0eGuPAO1KG4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
