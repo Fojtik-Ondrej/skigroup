@@ -179,7 +179,7 @@ private fun markersJson(list: List<Marker>): String {
 }
 
 private val pisteWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
-private const val PISTE_ZOOM = 12.2f
+private const val PISTE_ZOOM = 10.8f
 private val pistesLoading = mutableStateOf(0)
 private val pisteBusy = java.util.Collections.synchronizedSet(HashSet<String>())
 
@@ -190,7 +190,7 @@ private fun loadVisiblePistes(c: Context, south: Double, west: Double, north: Do
     val main = Handler(Looper.getMainLooper())
     val ys = floor(south / 0.1).toInt()..floor(north / 0.1).toInt()
     val xs = floor(west / 0.15).toInt()..floor(east / 0.15).toInt()
-    if ((ys.last - ys.first + 1) * (xs.last - xs.first + 1) > 9) return
+    if ((ys.last - ys.first + 1) * (xs.last - xs.first + 1) > 16) return
     val missing = ys.flatMap { y -> xs.map { x -> y to x } }
         .filter { (y, x) -> !prefs.getBoolean("$y,$x", false) && pisteBusy.add("$y,$x") }
     if (missing.isEmpty()) return

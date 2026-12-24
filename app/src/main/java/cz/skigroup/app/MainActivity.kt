@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +40,20 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    private fun route(intent: Intent?) {
+        val group = intent?.getStringExtra("group") ?: return
+        if (group in Group.feeds) Group.select(group)
+        Nav.page.value = intent.getIntExtra("page", 1)
+        Nav.pin.value = null
+        Nav.tab.value = 2
+        intent.removeExtra("group")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        route(intent)
+    }
+
     override fun onStart() {
         super.onStart()
         Group.foreground = true
@@ -57,6 +72,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Rozdělané lyžování po zavření aplikace systémem pokračuje.
         if ((Store.activeId(this) != 0L || Group.sharing) && hasLocation(this)) service(this, RecorderService.REFRESH)
+        route(intent)
         setContent {
             SkiTheme { App() }
         }
@@ -73,21 +89,35 @@ private fun duration(ms: Long) = "${ms / 3_600_000} h ${ms / 60_000 % 60} min"
 
 @Composable
 private fun App() {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by Nav.tab
+    val context = LocalContext.current
+    var setup by remember { mutableStateOf(!context.getSharedPreferences("skigroup", Context.MODE_PRIVATE).getBoolean("setup", false)) }
     var openDay by remember { mutableStateOf<Long?>(null) }
     var folder by remember { mutableStateOf("") }
     var fromHome by remember { mutableStateOf(false) }
     var focus by remember { mutableStateOf<String?>(null) }
     var maps by remember { mutableStateOf(false) }
+    if (setup) {
+        Surface(Modifier.fillMaxSize()) {
+            Setup { context.getSharedPreferences("skigroup", Context.MODE_PRIVATE).edit().putBoolean("setup", true).apply(); setup = false }
+        }
+        return
+    }
+    // Při psaní se spodní lišta schová, aby pole bylo těsně nad klávesnicí.
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(bottomBar = {
-        NavigationBar {
+        if (!keyboard) NavigationBar {
             listOf(R.drawable.ic_ski to "Lyžuj", R.drawable.ic_map to "Mapa", R.drawable.ic_group to "Skupina", R.drawable.ic_days to "Dny", R.drawable.ic_more to "Víc").forEachIndexed { i, (icon, name) ->
                 NavigationBarItem(selected = tab == i, onClick = { tab = i; openDay = null; fromHome = false; focus = null; maps = false; Offline.selecting.value = false },
-                    icon = { Icon(painterResource(icon), null) }, label = { Text(name) })
+                    icon = {
+                        BadgedBox(badge = { if (i == 2 && Group.codes.any { Group.unread(it) > 0 }) Badge() }) {
+                            Icon(painterResource(icon), null)
+                        }
+                    }, label = { Text(name) })
             }
         }
     }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Box(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
             when (tab) {
                 0 -> Ski({ openDay = it; fromHome = true; tab = 3 }) { tab = 2 }
                 1 -> MapTab(Live.points.value, Live.last.value, true, focus)
@@ -136,6 +166,13 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
         if (hasLocation(context)) service(context, RecorderService.START) else denied = true
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        var adding by remember { mutableStateOf(false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GroupSwitcher(Modifier.weight(1f)) { adding = true }
+            if (Group.code.value.isNotEmpty()) HoldSos(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+        }
+        if (adding) AddGroupDialog { adding = false }
+        Spacer(Modifier.height(14.dp))
         Hero(recording)
         Spacer(Modifier.height(14.dp))
         Button(
@@ -163,16 +200,21 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
             StatGrid(Live.stats.value)
         } else HomeCards(openDay, openGroup)
     }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text("Ukončit lyžování?") },
-        text = { Text("Den se uloží do záložky Dny.") },
-        confirmButton = { TextButton(onClick = {
-            confirm = false
-            service(context, RecorderService.STOP)
-        }) { Text("Ukončit") } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Lyžovat dál") } },
-    )
+    if (confirm) {
+        val short = System.currentTimeMillis() - Store.activeId(context) < 120_000
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Ukončit lyžování?") },
+            text = { Text(if (short) "Záznam je kratší než 2 minuty. Chceš ho uložit, nebo zahodit?" else "Den se uloží do záložky Dny.") },
+            confirmButton = {
+                Row {
+                    if (short) TextButton(onClick = { confirm = false; service(context, RecorderService.DISCARD) }) { Text("Zahodit") }
+                    TextButton(onClick = { confirm = false; service(context, RecorderService.STOP) }) { Text(if (short) "Uložit" else "Ukončit") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Lyžovat dál") } },
+        )
+    }
 }
 
 @Composable
@@ -236,40 +278,6 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
         }
     }
     newPin?.let { NewPin(it.first, it.second, it.third) { newPin = null } }
-}
-
-@Composable
-private fun Days(folder: String, setFolder: (String) -> Unit, open: (Long) -> Unit) {
-    val context = LocalContext.current
-    val active = if (Live.recording.value) Store.activeId(context) else 0L
-    val days = remember(active) {
-        Store.ids(context).filter { it != active }.map { Triple(it, Analyzer.stats(Store.load(context, it)), Store.folder(context, it)) }
-    }
-    val prefix = if (folder.isEmpty()) "" else "$folder/"
-    val inside = days.filter { it.third == folder || it.third.startsWith(prefix) }
-    val subfolders = inside.map { it.third }.filter { it != folder }.map { it.removePrefix(prefix).substringBefore("/") }.distinct().sorted()
-    if (folder.isNotEmpty()) BackHandler { setFolder(folder.substringBeforeLast("/", "")) }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        item {
-            if (folder.isNotEmpty()) TextButton(onClick = { setFolder(folder.substringBeforeLast("/", "")) }) { Text("‹ $folder") }
-            if (inside.isEmpty()) Text("Zatím tu není žádné lyžování.", Modifier.padding(top = 24.dp))
-            else Text("Souhrn: ${inside.size}× lyžování  •  ${km(inside.sumOf { it.second.skiM })}  •  max ${num(inside.maxOf { it.second.maxKmh })} km/h",
-                Modifier.padding(vertical = 12.dp), fontWeight = FontWeight.Bold)
-        }
-        items(subfolders) { name ->
-            OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { setFolder(prefix + name) }) {
-                Text("📁 $name", Modifier.padding(14.dp))
-            }
-        }
-        items(days.filter { it.third == folder }) { (id, s, _) ->
-            ElevatedCard(Modifier.fillMaxWidth().padding(vertical = 6.dp).clickable { open(id) }) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(date(id, "EEEE d. M. yyyy"), fontWeight = FontWeight.Bold)
-                    Text("${date(id, "H:mm")}–${date(id + s.durationMs, "H:mm")}  •  ${km(s.skiM)}  •  sjezdy: ${s.runs}")
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -376,10 +384,13 @@ private fun SettingsTab(openMaps: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Oznámení ze skupiny", fontWeight = FontWeight.Bold)
-                Text("Chodí, když běží lyžování nebo sdílení polohy. SOS se ukáže vždy.", style = MaterialTheme.typography.bodySmall)
+                Text("Chodí, když běží lyžování nebo sdílení polohy. SOS chodí i při vypnutém přepínači.", style = MaterialTheme.typography.bodySmall)
             }
             Switch(notify, { notify = it; Group.notify = it })
         }
+        Option("Oznámení z chatu a špendlíků ze všech skupin", Group.notifyAll) { Group.notifyAll = it }
+        Option("Moji polohu vidí všechny moje skupiny", Group.shareAll) { Group.shareAll = it }
+        Option("SOS posílat do všech skupin", Group.sosAll) { Group.sosAll = it }
         Spacer(Modifier.height(24.dp))
         Text("Baterie", fontWeight = FontWeight.Bold)
         Text("Aby telefon záznam neukončil, otevři informace o aplikaci a u baterie zvol „Neomezeno“.")
@@ -390,5 +401,14 @@ private fun SettingsTab(openMaps: () -> Unit) {
         Text("Mapa: © OpenStreetMap, OpenFreeMap", style = MaterialTheme.typography.bodySmall)
         val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
         Text("Verze aplikace: $version", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun Option(text: String, initial: Boolean, change: (Boolean) -> Unit) {
+    var on by remember { mutableStateOf(initial) }
+    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f))
+        Switch(on, { on = it; change(it) })
     }
 }

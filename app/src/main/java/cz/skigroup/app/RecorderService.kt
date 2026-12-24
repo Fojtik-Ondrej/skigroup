@@ -54,6 +54,14 @@ class RecorderService : Service(), SensorEventListener {
                 if (Group.code.value.isNotEmpty()) Group.sharing = true
             }
             STOP -> { Store.setActiveId(this, 0L); Group.sharing = false }
+            DISCARD -> {
+                val old = Store.activeId(this)
+                id = 0L
+                points.clear()
+                Store.setActiveId(this, 0L)
+                if (old != 0L) Store.delete(this, old)
+                Group.sharing = false
+            }
         }
         val active = Store.activeId(this)
         val text = if (active != 0L) "Zaznamenávám lyžování" else "Sdílím polohu se skupinou"
@@ -190,6 +198,7 @@ class RecorderService : Service(), SensorEventListener {
     companion object {
         const val START = "start"
         const val STOP = "stop"
+        const val DISCARD = "discard"
         const val REFRESH = "refresh"
     }
 }

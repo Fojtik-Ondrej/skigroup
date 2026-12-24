@@ -18,6 +18,24 @@ object Store {
     fun append(c: Context, id: Long, p: Pt) = file(c, id).appendText(p.csv() + "\n")
     fun delete(c: Context, id: Long) { file(c, id).delete(); setFolder(c, id, "") }
 
+    /** Všechny složky včetně prázdných a nadřazených. */
+    fun folders(c: Context): List<String> =
+        (prefs(c).getStringSet("folders", emptySet())!! + ids(c).map { folder(c, it) })
+            .filter { it.isNotEmpty() }
+            .flatMap { path -> path.split("/").let { parts -> (1..parts.size).map { parts.take(it).joinToString("/") } } }
+            .distinct().sorted()
+    fun addFolder(c: Context, path: String) {
+        val clean = path.split("/").map { it.trim() }.filter { it.isNotEmpty() }.joinToString("/")
+        if (clean.isNotEmpty()) prefs(c).edit().putStringSet("folders", prefs(c).getStringSet("folders", emptySet())!! + clean).apply()
+    }
+    /** Smaže složku; záznamy z ní se přesunou o úroveň výš. */
+    fun removeFolder(c: Context, path: String) {
+        val parent = path.substringBeforeLast("/", "")
+        ids(c).filter { folder(c, it) == path || folder(c, it).startsWith("$path/") }.forEach { setFolder(c, it, parent) }
+        val rest = prefs(c).getStringSet("folders", emptySet())!!.filter { it != path && !it.startsWith("$path/") }.toSet()
+        prefs(c).edit().putStringSet("folders", rest).apply()
+    }
+
     /** Složka dne jako cesta, např. "Lyže/Alpy 2027"; prázdná je hlavní. */
     fun folder(c: Context, id: Long) = prefs(c).getString("folder_$id", "").orEmpty()
     fun setFolder(c: Context, id: Long, path: String) {

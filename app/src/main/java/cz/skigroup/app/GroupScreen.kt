@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,7 +33,7 @@ fun service(c: Context, action: String) {
 @SuppressLint("MissingPermission")
 fun sendSos(c: Context) {
     fun send(lat: Double?, lon: Double?) =
-        Group.send("Potřebuju pomoc! " + if (lat == null) "(polohu se nepodařilo zjistit)" else "Jsem tady.", true, lat, lon)
+        Group.sos("Potřebuju pomoc! " + if (lat == null) "(polohu se nepodařilo zjistit)" else "Jsem tady.", lat, lon)
     val last = Live.last.value?.takeIf { System.currentTimeMillis() - it.t < 60_000 }
     if (last != null) send(last.lat, last.lon)
     else if (hasLocation(c)) LocationServices.getFusedLocationProviderClient(c)
@@ -63,40 +66,47 @@ fun now(): Long {
 
 @Composable
 fun GroupScreen(showOnMap: (String) -> Unit) {
-    if (Group.code.value.isEmpty()) JoinGroup() else {
-        var page by remember { mutableIntStateOf(0) }
+    var adding by remember { mutableStateOf(false) }
+    if (Group.code.value.isEmpty()) {
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Lyžařská skupina", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Založ vlastní skupinu, nebo se připoj kódem od kamaráda.")
+            Button(onClick = { adding = true }, Modifier.fillMaxWidth().height(56.dp)) { Text("Přidat skupinu") }
+        }
+    } else {
+        var page by Nav.page
+        val code = Group.code.value
         Column(Modifier.fillMaxSize()) {
+            GroupSwitcher(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { adding = true }
             TabRow(selectedTabIndex = page) {
-                listOf("Lidé", "Chat", "Špendlíky").forEachIndexed { i, n -> Tab(page == i, { page = i }, text = { Text(n) }) }
+                val unread = listOf(false, Group.unreadChat(code) > 0, Group.unreadPins(code) > 0)
+                listOf("Lidé", "Chat", "Špendlíky").forEachIndexed { i, n ->
+                    Tab(page == i, { page = i }, text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(n)
+                            if (unread[i]) { Spacer(Modifier.width(6.dp)); Dot() }
+                        }
+                    })
+                }
             }
+            Box(Modifier.fillMaxWidth().height(3.dp).background(Color(Group.color(code))))
             if (!Group.connected.value) Text("Bez připojení, zprávy se odešlou později.", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error)
             if (Group.error.value.isNotEmpty()) Text(Group.error.value, Modifier.padding(8.dp), color = MaterialTheme.colorScheme.error)
-            when (page) {
-                0 -> People(showOnMap)
-                1 -> Chat(showOnMap)
-                else -> Pins(showOnMap)
+            key(code) {
+                when (page) {
+                    0 -> People(showOnMap) { adding = true }
+                    1 -> Chat(showOnMap)
+                    else -> Pins(showOnMap)
+                }
             }
         }
     }
+    if (adding) AddGroupDialog { adding = false }
 }
 
 @Composable
-private fun JoinGroup() {
-    var nick by remember { mutableStateOf(Group.nick) }
-    var code by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Lyžařská skupina", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        OutlinedTextField(nick, { nick = it }, label = { Text("Přezdívka") }, singleLine = true, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(code, { code = it.uppercase().take(6) }, label = { Text("Kód skupiny od kamaráda") }, singleLine = true, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth())
-        Button(onClick = { message = "Připojuji…"; Group.join(nick, code, false) { message = it.orEmpty() } }, Modifier.fillMaxWidth()) { Text("Připojit se") }
-        OutlinedButton(onClick = { message = "Zakládám…"; Group.join(nick, Group.newCode(), true) { message = it.orEmpty() } }, Modifier.fillMaxWidth()) { Text("Založit novou skupinu") }
-        Text(message)
-    }
-}
-
-@Composable
-private fun People(showOnMap: (String) -> Unit) {
+private fun People(showOnMap: (String) -> Unit, addGroup: () -> Unit) {
+    var settings by remember { mutableStateOf(false) }
     val c = LocalContext.current
     val t = now()
     var share by remember(Live.recording.value) { mutableStateOf(Group.sharing) }
@@ -115,7 +125,10 @@ private fun People(showOnMap: (String) -> Unit) {
                 })
             }
             if (!hasLocation(c)) Text("Nejdřív povol polohu tlačítkem Začít lyžovat.")
-            OutlinedButton(onClick = { shareText(c, "Přidej se do mé skupiny v aplikaci Skigroup. Kód: ${Group.code.value}\nhttps://github.com/Fojtik-Ondrej/skigroup/releases/latest") }) { Text("Pozvat do skupiny") }
+            OutlinedButton(onClick = { shareText(c, "Přidej se do mé skupiny ${Group.active.title} v aplikaci Skigroup. Kód: ${Group.code.value}\nhttps://github.com/Fojtik-Ondrej/skigroup/releases/latest") },
+                Modifier.fillMaxWidth()) { Text("Pozvat do skupiny") }
+            OutlinedButton(onClick = addGroup, Modifier.fillMaxWidth()) { Text("Vytvořit nebo přidat další skupinu") }
+            OutlinedButton(onClick = { settings = true }, Modifier.fillMaxWidth()) { Text("Název a barva skupiny") }
             Button(onClick = { confirmSos = true }, Modifier.fillMaxWidth().height(64.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("SOS – potřebuju pomoc") }
         }
@@ -138,8 +151,9 @@ private fun People(showOnMap: (String) -> Unit) {
     if (confirmSos) Confirm("Poslat SOS celé skupině?", "Odešle se tvoje poloha. V ohrožení života volej 112.", "Poslat SOS",
         { confirmSos = false }) { sendSos(c); share = true }
     if (confirmLeave) Confirm("Opustit skupinu?", "Vrátit se můžeš pomocí kódu.", "Opustit", { confirmLeave = false }) {
-        Group.leave(); service(c, RecorderService.REFRESH)
+        Group.leave(Group.code.value); service(c, RecorderService.REFRESH)
     }
+    if (settings) GroupSettingsDialog { settings = false }
 }
 
 @Composable
@@ -158,7 +172,8 @@ private fun Chat(showOnMap: (String) -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     val list = Group.chat.value
     val state = rememberLazyListState()
-    LaunchedEffect(list.size) { if (list.isNotEmpty()) state.scrollToItem(list.size - 1) }
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(list.size, keyboard) { if (list.isNotEmpty()) state.scrollToItem(list.size - 1); Group.readChat() }
     Column(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.align(Alignment.End)) {
             TextButton(onClick = { menu = true }) { Text("Mazání zpráv") }
@@ -174,7 +189,10 @@ private fun Chat(showOnMap: (String) -> Unit) {
                 val mine = m.uid == Group.uid
                 Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
                     Surface(
-                        modifier = Modifier.widthIn(max = 300.dp).clickable { if (m.sos && m.lat != null) showOnMap(m.uid) },
+                        modifier = Modifier.widthIn(max = 300.dp).clickable {
+                            if (m.sos && m.lat != null) showOnMap(m.uid)
+                            else if (m.pin.isNotEmpty() || m.text.startsWith("📍")) { Nav.pin.value = m.pin; Nav.page.value = 2 }
+                        },
                         shape = RoundedCornerShape(20.dp, 20.dp, if (mine) 4.dp else 20.dp, if (mine) 20.dp else 4.dp),
                         color = when {
                             m.sos -> MaterialTheme.colorScheme.errorContainer
@@ -184,8 +202,12 @@ private fun Chat(showOnMap: (String) -> Unit) {
                         shadowElevation = 1.dp,
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                            Text((if (mine) "" else "${m.name}  •  ") + date(m.t, "d. M. H:mm"), style = MaterialTheme.typography.labelSmall)
-                            Text((if (m.sos) "🆘 " else "") + m.text)
+                            if (!mine) Text(m.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary)
+                            Text((if (m.sos) "🆘 " else "") + m.text, style = MaterialTheme.typography.bodyLarge)
+                            if (m.pin.isNotEmpty()) Text("Otevřít špendlík ›", color = MaterialTheme.colorScheme.secondary,
+                                style = MaterialTheme.typography.labelLarge)
+                            Text(date(m.t, "d. M. H:mm"), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -203,10 +225,21 @@ private fun Chat(showOnMap: (String) -> Unit) {
 
 @Composable
 private fun Pins(showOnMap: (String) -> Unit) {
-    if (Group.pins.value.isEmpty()) Text("Špendlík přidáš dlouhým podržením prstu na mapě.", Modifier.padding(16.dp))
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(Group.pins.value.reversed(), key = { it.id }) { p ->
-            ElevatedCard(Modifier.fillMaxWidth().clickable { showOnMap(p.id) }) { PinBody(p) }
+    val list = Group.pins.value.reversed()
+    val state = rememberLazyListState()
+    val wanted = Nav.pin.value
+    LaunchedEffect(list.size) { Group.readPins() }
+    LaunchedEffect(wanted, list.size) {
+        val i = list.indexOfFirst { it.id == wanted }
+        if (i >= 0) state.animateScrollToItem(i)
+    }
+    if (list.isEmpty()) Text("Špendlík přidáš dlouhým podržením prstu na mapě.", Modifier.padding(16.dp))
+    else if (!wanted.isNullOrEmpty() && list.none { it.id == wanted }) Text("Tento špendlík už byl odstraněn.", Modifier.padding(12.dp))
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), state, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(list, key = { it.id }) { p ->
+            ElevatedCard(Modifier.fillMaxWidth().clickable { showOnMap(p.id) },
+                colors = if (p.id == wanted) CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                else CardDefaults.elevatedCardColors()) { PinBody(p) }
         }
     }
 }
@@ -228,7 +261,7 @@ fun PinBody(p: MapPin) {
                 FilterChip(p.votes[Group.uid] == false, { Group.vote(p.id, false) }, { Text("Nepřijdu") })
             }
         }
-        TextButton(onClick = { Group.removePin(p.id) }) { Text("Odstranit") }
+        TextButton(onClick = { Group.removePin(p) }) { Text("Odstranit") }
     }
 }
 
@@ -237,6 +270,7 @@ fun NewPin(lat: Double, lon: Double, place: String, close: () -> Unit) {
     var title by remember { mutableStateOf(place) }
     var note by remember { mutableStateOf("") }
     var poll by remember { mutableStateOf(true) }
+    var everywhere by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = close, title = { Text("Nový špendlík") },
         text = {
@@ -246,9 +280,13 @@ fun NewPin(lat: Double, lon: Double, place: String, close: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(poll, { poll = it }); Text("Anketa Přijdu / Nepřijdu")
                 }
+                if (Group.feeds.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Zobrazit všem skupinám", Modifier.weight(1f))
+                    Switch(everywhere, { everywhere = it })
+                }
             }
         },
-        confirmButton = { TextButton(enabled = title.isNotBlank(), onClick = { Group.addPin(title, note, lat, lon, poll); close() }) { Text("Připnout") } },
+        confirmButton = { TextButton(enabled = title.isNotBlank(), onClick = { Group.addPin(title, note, lat, lon, poll, everywhere); close() }) { Text("Připnout") } },
         dismissButton = { TextButton(onClick = close) { Text("Zrušit") } },
     )
 }

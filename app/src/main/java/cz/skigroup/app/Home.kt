@@ -54,6 +54,8 @@ private fun Value(value: String, label: String, modifier: Modifier) {
     }
 }
 
+fun members(n: Int) = "$n " + when (n) { 1 -> "člen"; in 2..4 -> "členové"; else -> "členů" }
+
 /** Poslední lyžování a skupina na úvodní obrazovce. */
 @Composable
 fun HomeCards(openDay: (Long) -> Unit, openGroup: () -> Unit) {
@@ -64,6 +66,7 @@ fun HomeCards(openDay: (Long) -> Unit, openGroup: () -> Unit) {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        WeatherCard()
         last?.let { (id, s) ->
             ElevatedCard(Modifier.fillMaxWidth().clickable { openDay(id) }, shape = MaterialTheme.shapes.large) {
                 Column(Modifier.padding(18.dp)) {
@@ -85,10 +88,10 @@ fun HomeCards(openDay: (Long) -> Unit, openGroup: () -> Unit) {
         }
         ElevatedCard(Modifier.fillMaxWidth().clickable(onClick = openGroup), shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(18.dp)) {
-                Text("Moje parta", fontWeight = FontWeight.Bold)
+                Text(if (Group.code.value.isEmpty()) "Moje parta" else Group.active.title, fontWeight = FontWeight.Bold)
                 Text(
                     if (Group.code.value.isEmpty()) "Založ skupinu nebo se přidej kódem ›"
-                    else "${Group.members.value.size} členů  •  ${Group.members.value.count { it.lat != null }} sdílí polohu ›",
+                    else "${members(Group.members.value.size)}  •  polohu sdílí: ${Group.members.value.count { it.lat != null }} ›",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
