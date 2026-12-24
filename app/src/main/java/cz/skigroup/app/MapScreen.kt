@@ -1,7 +1,20 @@
 package cz.skigroup.app
 
 import android.content.Context
-import android.graphics.Color
+import android.graphics.PointF
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.*
@@ -111,7 +124,7 @@ fun downloadOffline(c: Context, area: DoubleArray = SZCZYRK, label: String = "Sz
         main.post {
             val note = if (pistes) "" else " (sjezdovky se stáhnout nepodařilo, zkus to znovu)"
             val bounds = LatLngBounds.from(area[2], area[3], area[0], area[1])
-            val def = OfflineTilePyramidRegionDefinition(STYLE, bounds, 9.0, 15.0, c.resources.displayMetrics.density)
+            val def = OfflineTilePyramidRegionDefinition(STYLE, bounds, 9.0, 14.0, c.resources.displayMetrics.density)
             OfflineManager.getInstance(c).createOfflineRegion(def, label.toByteArray(), object : OfflineManager.CreateOfflineRegionCallback {
                 override fun onCreate(offlineRegion: OfflineRegion) {
                     offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
@@ -148,7 +161,7 @@ fun TrackMap(
     markers: List<Marker> = emptyList(), guide: Pair<Pt, Pt>? = null,
     onPick: (Pt?) -> Unit = {}, onMarker: (String) -> Unit = {},
     onLongPress: (Double, Double, String) -> Unit = { _, _, _ -> },
-    onArea: (DoubleArray) -> Unit = {},
+    selecting: Boolean = false, onSelected: (DoubleArray) -> Unit = {},
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -159,7 +172,6 @@ fun TrackMap(
     val pick by rememberUpdatedState(onPick)
     val marker by rememberUpdatedState(onMarker)
     val longPress by rememberUpdatedState(onLongPress)
-    val area by rememberUpdatedState(onArea)
     val view = remember {
         MapLibre.getInstance(context)
         MapView(context).apply { onCreate(null) }
@@ -201,10 +213,6 @@ fun TrackMap(
                 longPress(at.latitude, at.longitude, name)
                 true
             }
-            m.addOnCameraIdleListener {
-                val b = m.projection.visibleRegion.latLngBounds
-                area(doubleArrayOf(b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast))
-            }
             m.setStyle(STYLE) { s ->
                 fun layer(id: String, width: Float, opacity: Float) {
                     s.addSource(GeoJsonSource(id))
@@ -245,5 +253,42 @@ fun TrackMap(
             centered = true
         }
     }
-    AndroidView(factory = { view }, modifier = modifier)
+    LaunchedEffect(style, Offline.version.value) {
+        val f = pisteFile(context)
+        if (f.exists()) (style?.getSource("pistes") as? GeoJsonSource)?.setGeoJson(f.readText())
+    }
+    Box(modifier) {
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        if (selecting) {
+            var from by remember { mutableStateOf<Offset?>(null) }
+            var to by remember { mutableStateOf<Offset?>(null) }
+            val selected by rememberUpdatedState(onSelected)
+            Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { from = it; to = it },
+                    onDrag = { change, _ -> to = change.position },
+                    onDragEnd = {
+                        val m = map
+                        val a = from
+                        val b = to
+                        if (m != null && a != null && b != null && abs(a.x - b.x) > 40 && abs(a.y - b.y) > 40) {
+                            val p = m.projection.fromScreenLocation(PointF(a.x, a.y))
+                            val q = m.projection.fromScreenLocation(PointF(b.x, b.y))
+                            selected(doubleArrayOf(min(p.latitude, q.latitude), min(p.longitude, q.longitude),
+                                max(p.latitude, q.latitude), max(p.longitude, q.longitude)))
+                        }
+                    },
+                )
+            }) {
+                val a = from
+                val b = to
+                if (a != null && b != null) {
+                    val corner = Offset(min(a.x, b.x), min(a.y, b.y))
+                    val box = Size(abs(a.x - b.x), abs(a.y - b.y))
+                    drawRect(Color(0x330B5CAD), corner, box)
+                    drawRect(Color(0xFF0B5CAD), corner, box, style = Stroke(3.dp.toPx()))
+                }
+            }
+        }
+    }
 }

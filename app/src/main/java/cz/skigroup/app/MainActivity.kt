@@ -74,10 +74,11 @@ private fun App() {
     var openDay by remember { mutableStateOf<Long?>(null) }
     var folder by remember { mutableStateOf("") }
     var focus by remember { mutableStateOf<String?>(null) }
+    var maps by remember { mutableStateOf(false) }
     Scaffold(bottomBar = {
         NavigationBar {
             listOf("⛷" to "Lyžuj", "🗺" to "Mapa", "👥" to "Skupina", "📅" to "Dny", "⚙" to "Víc").forEachIndexed { i, (icon, name) ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i; openDay = null; focus = null },
+                NavigationBarItem(selected = tab == i, onClick = { tab = i; openDay = null; focus = null; maps = false; Offline.selecting.value = false },
                     icon = { Text(icon, fontSize = 20.sp) }, label = { Text(name) })
             }
         }
@@ -88,7 +89,8 @@ private fun App() {
                 1 -> MapTab(Live.points.value, Live.last.value, true, focus)
                 2 -> GroupScreen { focus = it; tab = 1 }
                 3 -> openDay?.let { DayDetail(it) { openDay = null } } ?: Days(folder, { folder = it }) { openDay = it }
-                else -> SettingsTab()
+                else -> if (maps) OfflineScreen({ maps = false }) { Offline.selecting.value = true; maps = false; tab = 1 }
+                    else SettingsTab { maps = true }
             }
         }
     }
@@ -176,8 +178,8 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
     val selected = if (pick != null) picked else own
     var target by remember(focus) { mutableStateOf(focus) }
     var newPin by remember { mutableStateOf<Triple<Double, Double, String>?>(null) }
-    var area by remember { mutableStateOf<DoubleArray?>(null) }
-    var status by remember { mutableStateOf("") }
+    var chosen by remember { mutableStateOf<DoubleArray?>(null) }
+    val selecting = group && Offline.selecting.value
     val t = now()
     val inGroup = group && Group.code.value.isNotEmpty()
     val friends = if (inGroup) Group.members.value.filter { it.uid != Group.uid && it.lat != null } else emptyList()
@@ -194,7 +196,7 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
             onPick = { if (pick != null) pick(it) else own = it; target = null },
             onMarker = { target = it },
             onLongPress = { lat, lon, name -> if (inGroup) newPin = Triple(lat, lon, name) },
-            onArea = { area = it })
+            selecting = selecting, onSelected = { chosen = it; Offline.selecting.value = false })
         Column(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
             selected?.let {
                 Card(Modifier.clickable { if (pick != null) pick(null) else own = null }) {
@@ -209,12 +211,24 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
             pin?.let { Card { PinBody(it); TextButton(onClick = { target = null }) { Text("Zavřít") } } }
         }
         Column(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 36.dp)) {
-            if (status.isNotEmpty()) Card { Text(status, Modifier.padding(8.dp)) }
-            FilledTonalButton(onClick = {
-                val a = area
-                if (a == null || a[2] - a[0] > 0.3 || a[3] - a[1] > 0.45) status = "Nejdřív mapu víc přibliž."
-                else downloadOffline(context, a, "vybraná oblast") { status = it }
-            }) { Text("Stáhnout tento výřez") }
+            if (group && Offline.status.value.isNotEmpty()) Card(Modifier.clickable { Offline.status.value = "" }) {
+                Text(Offline.status.value, Modifier.padding(8.dp))
+            }
+            if (group) FilledTonalButton(onClick = { Offline.selecting.value = !selecting }) {
+                Text(if (selecting) "Zrušit výběr" else "Stáhnout oblast")
+            }
+        }
+        if (selecting) Card(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
+            Text("Táhni prstem přes část mapy, kterou chceš stáhnout.", Modifier.padding(12.dp))
+        }
+    }
+    chosen?.let { a ->
+        if (Offline.tooBig(a)) AlertDialog(
+            onDismissRequest = { chosen = null }, title = { Text("Oblast je příliš velká") },
+            text = { Text(Offline.sizeText(a) + ". Vyber menší výřez.") },
+            confirmButton = { TextButton(onClick = { chosen = null; Offline.selecting.value = true }) { Text("Vybrat znovu") } },
+        ) else Confirm("Stáhnout mapu?", Offline.sizeText(a) + ". Aplikaci nech během stahování otevřenou.", "Stáhnout", { chosen = null }) {
+            Offline.start(context, a, "Výřez ${date(System.currentTimeMillis(), "d. M. H:mm")}")
         }
     }
     newPin?.let { NewPin(it.first, it.second, it.third) { newPin = null } }
@@ -316,10 +330,9 @@ private fun DayDetail(id: Long, back: () -> Unit) {
 }
 
 @Composable
-private fun SettingsTab() {
+private fun SettingsTab(openMaps: () -> Unit) {
     val context = LocalContext.current
     var mode by remember { mutableStateOf(Store.mode(context)) }
-    var offline by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Jak často zjišťovat polohu", fontWeight = FontWeight.Bold)
         GpsMode.entries.forEach { m ->
@@ -331,8 +344,7 @@ private fun SettingsTab() {
         Text("Změna se projeví od dalšího spuštění lyžování.", style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(24.dp))
         Text("Mapa bez internetu", fontWeight = FontWeight.Bold)
-        Button(onClick = { downloadOffline(context) { offline = it } }) { Text("Stáhnout Szczyrk") }
-        Text(offline)
+        Button(onClick = openMaps) { Text("Stahování a správa map") }
         Spacer(Modifier.height(24.dp))
         var notify by remember { mutableStateOf(Group.notify) }
         Row(verticalAlignment = Alignment.CenterVertically) {
