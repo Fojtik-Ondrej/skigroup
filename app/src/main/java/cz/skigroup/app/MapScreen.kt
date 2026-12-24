@@ -2,6 +2,7 @@ package cz.skigroup.app
 
 import android.content.Context
 import android.graphics.PointF
+import kotlin.math.floor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
@@ -51,28 +52,40 @@ private const val STYLE = "https://tiles.openfreemap.org/styles/liberty"
 /** Szczyrk a okolní střediska: jih, západ, sever, východ. */
 private val SZCZYRK = doubleArrayOf(49.66, 18.95, 49.75, 19.08)
 
-private fun speedColor(kmh: Double) = when {
-    kmh < 15 -> "#2E9E5B"
-    kmh < 30 -> "#E0B000"
-    kmh < 50 -> "#F07020"
-    else -> "#D7263D"
-}
+val SPEED_LEGEND = listOf("<15" to "#2E9E5B", "15+" to "#E0B000", "30+" to "#F07020", "45+" to "#D7263D", "60+" to "#8B2FC9")
+private fun speedColor(kmh: Double) = SPEED_LEGEND[minOf(4, (kmh / 15).toInt())].second
+private val ALT_COLORS = listOf("#1D4ED8", "#0EA5E9", "#22C55E", "#EAB308", "#EA580C")
 
-private fun line(a: Pt, b: Pt, color: String) = JSONObject()
-    .put("type", "Feature")
-    .put("properties", JSONObject().put("color", color))
-    .put("geometry", JSONObject().put("type", "LineString")
-        .put("coordinates", JSONArray().put(JSONArray().put(a.lon).put(a.lat)).put(JSONArray().put(b.lon).put(b.lat))))
+private fun line(a: Pt, b: Pt, color: String) = path(listOf(a, b), color)
+
+private fun path(points: List<Pt>, color: String): JSONObject {
+    val c = JSONArray()
+    points.forEach { c.put(JSONArray().put(it.lon).put(it.lat)) }
+    return JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", color))
+        .put("geometry", JSONObject().put("type", "LineString").put("coordinates", c))
+}
 
 private fun collection(f: JSONArray) = JSONObject().put("type", "FeatureCollection").put("features", f).toString()
 
-private fun trackJson(p: List<Pt>): String {
+/** Sousední úseky stejné barvy se spojí do jedné čáry, aby byla mapa i po celém dni plynulá. */
+private fun trackJson(p: List<Pt>, metric: Metric): String {
+    if (p.size < 2) return collection(JSONArray())
     val kinds = Analyzer.classify(p)
-    val f = JSONArray()
-    for (i in 1 until p.size) {
-        val color = if (kinds[i] == Kind.LIFT) "#6B7280" else speedColor(p[i].speed * 3.6)
-        f.put(line(p[i - 1], p[i], color))
+    val low = p.minOf { it.alt }
+    val range = maxOf(1.0, p.maxOf { it.alt } - low)
+    fun color(i: Int) = when {
+        kinds[i] == Kind.LIFT -> "#6B7280"
+        metric == Metric.SPEED -> speedColor(p[i].speed * 3.6)
+        else -> ALT_COLORS[minOf(4, ((p[i].alt - low) / range * 5).toInt())]
     }
+    val f = JSONArray()
+    var start = 0
+    var current = color(1)
+    for (i in 2 until p.size) {
+        val next = color(i)
+        if (next != current) { f.put(path(p.subList(start, i), current)); start = i - 1; current = next }
+    }
+    f.put(path(p.subList(start, p.size), current))
     return collection(f)
 }
 
@@ -103,7 +116,8 @@ private fun downloadPistes(c: Context, b: DoubleArray) {
         }
         val coords = JSONArray()
         for (j in 0 until g.length()) g.getJSONObject(j).let { coords.put(JSONArray().put(it.getDouble("lon")).put(it.getDouble("lat"))) }
-        f.put(JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", color))
+        f.put(JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", color)
+                .put("lift", tags.has("aerialway")).put("name", tags.optString("name", tags.optString("piste:ref"))))
             .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords)))
     }
     pisteFile(c).takeIf { it.exists() }?.let {
@@ -155,6 +169,29 @@ private fun markersJson(list: List<Marker>): String {
     return collection(f)
 }
 
+private val pisteWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+private val pisteBusy = java.util.Collections.synchronizedSet(HashSet<String>())
+
+/** Při prohlížení mapy stáhne sjezdovky a lanovky pro viditelné čtverce a nechá si je v telefonu. */
+private fun loadVisiblePistes(c: Context, south: Double, west: Double, north: Double, east: Double) {
+    val app = c.applicationContext
+    val prefs = app.getSharedPreferences("pistes", Context.MODE_PRIVATE)
+    val main = Handler(Looper.getMainLooper())
+    val ys = floor(south / 0.1).toInt()..floor(north / 0.1).toInt()
+    val xs = floor(west / 0.15).toInt()..floor(east / 0.15).toInt()
+    if ((ys.last - ys.first + 1) * (xs.last - xs.first + 1) > 9) return
+    for (y in ys) for (x in xs) {
+        val key = "$y,$x"
+        if (prefs.getBoolean(key, false) || !pisteBusy.add(key)) continue
+        pisteWorker.execute {
+            val ok = runCatching { downloadPistes(app, doubleArrayOf(y * 0.1, x * 0.15, (y + 1) * 0.1, (x + 1) * 0.15)) }.isSuccess
+            if (ok) { prefs.edit().putBoolean(key, true).apply(); main.post { Offline.version.value++ } }
+            // Po chybě (bez signálu) se zkusí znovu nejdřív za minutu.
+            if (ok) pisteBusy.remove(key) else main.postDelayed({ pisteBusy.remove(key) }, 60_000)
+        }
+    }
+}
+
 @Composable
 fun TrackMap(
     points: List<Pt>, here: Pt?, modifier: Modifier = Modifier,
@@ -162,6 +199,7 @@ fun TrackMap(
     onPick: (Pt?) -> Unit = {}, onMarker: (String) -> Unit = {},
     onLongPress: (Double, Double, String) -> Unit = { _, _, _ -> },
     selecting: Boolean = false, onSelected: (DoubleArray) -> Unit = {},
+    metric: Metric = Metric.SPEED, fit: Boolean = false,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -213,6 +251,11 @@ fun TrackMap(
                 longPress(at.latitude, at.longitude, name)
                 true
             }
+            m.addOnCameraIdleListener {
+                if (m.cameraPosition.zoom >= 11.5) m.projection.visibleRegion.latLngBounds.let {
+                    loadVisiblePistes(context, it.latitudeSouth, it.longitudeWest, it.latitudeNorth, it.longitudeEast)
+                }
+            }
             m.setStyle(STYLE) { s ->
                 fun layer(id: String, width: Float, opacity: Float) {
                     s.addSource(GeoJsonSource(id))
@@ -220,7 +263,15 @@ fun TrackMap(
                         lineColor(Expression.get("color")), lineWidth(width), lineOpacity(opacity),
                         lineCap(Property.LINE_CAP_ROUND)))
                 }
-                layer("pistes", 3f, 0.45f)
+                layer("pistes", 3f, 0.7f)
+                (s.getLayer("pistes") as LineLayer).setFilter(Expression.neq(Expression.get("lift"), true))
+                s.addLayer(LineLayer("lifts", "pistes").withProperties(
+                    lineColor(Expression.get("color")), lineWidth(2.5f), lineDasharray(arrayOf(2f, 1f)))
+                    .also { it.setFilter(Expression.eq(Expression.get("lift"), true)) })
+                s.addLayer(SymbolLayer("pisteNames", "pistes").withProperties(
+                    symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), textField(Expression.get("name")),
+                    textFont(arrayOf("Noto Sans Regular")), textSize(11f), textHaloColor("#FFFFFF"), textHaloWidth(1.5f))
+                    .also { it.minZoom = 13f })
                 layer("track", 5f, 1f)
                 layer("guide", 2f, 1f)
                 s.addSource(GeoJsonSource("markers"))
@@ -236,8 +287,8 @@ fun TrackMap(
             }
         }
     }
-    LaunchedEffect(style, points) {
-        (style?.getSource("track") as? GeoJsonSource)?.setGeoJson(trackJson(points))
+    LaunchedEffect(style, points, metric) {
+        (style?.getSource("track") as? GeoJsonSource)?.setGeoJson(trackJson(points, metric))
     }
     LaunchedEffect(style, markers, here, guide) {
         val s = style ?: return@LaunchedEffect
@@ -249,7 +300,11 @@ fun TrackMap(
     LaunchedEffect(style, points.isEmpty(), here == null) {
         val target = here ?: points.firstOrNull()
         if (style != null && !centered && target != null) {
-            map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(target.lat, target.lon), 14.0))
+            val wide = fit && points.any { Analyzer.distance(it, target) > 100 }
+            if (wide) view.post {
+                val bounds = LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.lat, it.lon)) } }.build()
+                map?.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 60))
+            } else map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(target.lat, target.lon), 14.0))
             centered = true
         }
     }

@@ -14,7 +14,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -48,14 +53,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Rozdělané lyžování po zavření aplikace systémem pokračuje.
         if ((Store.activeId(this) != 0L || Group.sharing) && hasLocation(this)) service(this, RecorderService.REFRESH)
         setContent {
-            val colors = if (isSystemInDarkTheme())
-                darkColorScheme(primary = Color(0xFF7CC0FF), secondary = Color(0xFFFF8A3D))
-            else lightColorScheme(primary = Color(0xFF0B5CAD), secondary = Color(0xFFE8701F))
-            MaterialTheme(colorScheme = colors) { App() }
+            SkiTheme { App() }
         }
     }
 }
@@ -77,9 +80,9 @@ private fun App() {
     var maps by remember { mutableStateOf(false) }
     Scaffold(bottomBar = {
         NavigationBar {
-            listOf("⛷" to "Lyžuj", "🗺" to "Mapa", "👥" to "Skupina", "📅" to "Dny", "⚙" to "Víc").forEachIndexed { i, (icon, name) ->
+            listOf(R.drawable.ic_ski to "Lyžuj", R.drawable.ic_map to "Mapa", R.drawable.ic_group to "Skupina", R.drawable.ic_days to "Dny", R.drawable.ic_more to "Víc").forEachIndexed { i, (icon, name) ->
                 NavigationBarItem(selected = tab == i, onClick = { tab = i; openDay = null; focus = null; maps = false; Offline.selecting.value = false },
-                    icon = { Text(icon, fontSize = 20.sp) }, label = { Text(name) })
+                    icon = { Icon(painterResource(icon), null) }, label = { Text(name) })
             }
         }
     }) { pad ->
@@ -100,7 +103,7 @@ private fun App() {
 private fun Stat(label: String, value: String, modifier: Modifier) {
     ElevatedCard(modifier) {
         Column(Modifier.padding(14.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(value, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
     }
@@ -132,8 +135,12 @@ private fun Ski() {
         if (hasLocation(context)) service(context, RecorderService.START) else denied = true
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Skigroup", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
+        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+            .background(Brush.linearGradient(listOf(Color(0xFF062A50), Color(0xFF0B5CAD), Color(0xFF2E8BDB)))).padding(22.dp)) {
+            Text("Skigroup", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color.White)
+            Text(if (recording) "Lyžování se zaznamenává" else date(System.currentTimeMillis(), "EEEE d. MMMM"), color = Color(0xFFD6E8FF))
+        }
+        Spacer(Modifier.height(14.dp))
         Button(
             onClick = {
                 if (recording) confirm = true
@@ -144,7 +151,7 @@ private fun Ski() {
             },
             colors = if (recording) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             else ButtonDefaults.buttonColors(),
-            modifier = Modifier.fillMaxWidth().height(84.dp),
+            modifier = Modifier.fillMaxWidth().height(84.dp), shape = MaterialTheme.shapes.large,
         ) { Text(if (recording) "Ukončit lyžování" else "Začít lyžovat", fontSize = 24.sp) }
         if (denied && !recording) Text("Bez povolení přesné polohy nelze lyžování zaznamenat. Povol ho v nastavení telefonu.",
             color = MaterialTheme.colorScheme.error)
@@ -274,7 +281,9 @@ private fun DayDetail(id: Long, back: () -> Unit) {
     val points = remember(id) { Store.load(context, id) }
     val stats = remember(id) { Analyzer.stats(points) }
     var page by remember { mutableIntStateOf(0) }
-    var picked by remember { mutableStateOf<Pt?>(null) }
+    var index by remember { mutableIntStateOf(-1) }
+    var metric by remember { mutableStateOf(Metric.SPEED) }
+    var byDistance by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var move by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -298,16 +307,36 @@ private fun DayDetail(id: Long, back: () -> Unit) {
                 }
             }
         }
+        Text(title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         TabRow(selectedTabIndex = page) {
-            listOf("Statistiky", "Grafy", "Mapa").forEachIndexed { i, n -> Tab(page == i, { page = i }, text = { Text(n) }) }
+            listOf("Mapa a graf", "Statistiky").forEachIndexed { i, n -> Tab(page == i, { page = i }, text = { Text(n) }) }
         }
-        if (page == 2) MapTab(points, null, false, picked = picked, pick = { picked = it })
-        else Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-            if (page == 0) StatGrid(stats) else {
-                Text("Klepni do grafu a bod uvidíš i na mapě.")
-                Graph("Rychlost v km/h", points, MaterialTheme.colorScheme.secondary, picked, { it.speed * 3.6 }) { picked = it }
-                Graph("Nadmořská výška v m", points, MaterialTheme.colorScheme.primary, picked, { it.alt }) { picked = it }
-                picked?.let { Text("${date(it.t, "H:mm:ss")}  •  ${num(it.speed * 3.6)} km/h  •  ${num(it.alt)} m", fontWeight = FontWeight.Bold) }
+        if (page == 1) Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) { StatGrid(stats) }
+        else {
+            val picked = points.getOrNull(index)
+            val marker = picked?.let { listOf(Marker("sel", it.lat, it.lon, "", "#111827")) } ?: emptyList()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                TrackMap(points, null, Modifier.fillMaxSize(), marker, metric = metric, fit = true,
+                    onPick = { p -> index = if (p == null) -1 else points.indexOf(p) })
+                if (metric == Metric.SPEED) Card(Modifier.align(Alignment.TopStart).padding(8.dp)) {
+                    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SPEED_LEGEND.forEach { (label, color) ->
+                            Text("● $label", color = Color(android.graphics.Color.parseColor(color)), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        Metric.entries.forEach { m -> FilterChip(metric == m, { metric = m }, { Text(m.label) }) }
+                        FilterChip(!byDistance, { byDistance = false }, { Text("podle času") })
+                        FilterChip(byDistance, { byDistance = true }, { Text("podle km") })
+                    }
+                    Text(picked?.let { "${date(it.t, "H:mm:ss")}  •  ${num(it.speed * 3.6)} km/h  •  ${num(it.alt)} m" }
+                        ?: "Přejeď prstem po grafu. Dvěma prsty přiblížíš.", fontWeight = FontWeight.Bold)
+                    DayGraph(points, metric, byDistance, index) { index = it }
+                }
             }
         }
     }
@@ -362,5 +391,7 @@ private fun SettingsTab(openMaps: () -> Unit) {
         }) { Text("Otevřít informace o aplikaci") }
         Spacer(Modifier.height(24.dp))
         Text("Mapa: © OpenStreetMap, OpenFreeMap", style = MaterialTheme.typography.bodySmall)
+        val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+        Text("Verze aplikace: $version", style = MaterialTheme.typography.bodySmall)
     }
 }
