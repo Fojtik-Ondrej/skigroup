@@ -18,7 +18,7 @@ data class Member(
     val battery: Int, val t: Long, val movedAt: Long,
 )
 data class Msg(val id: String, val uid: String, val name: String, val text: String, val t: Long, val sos: Boolean,
-    val lat: Double?, val lon: Double?, val pin: String)
+    val lat: Double?, val lon: Double?, val pin: String, val clear: Boolean)
 data class MapPin(
     val id: String, val uid: String, val name: String, val title: String, val note: String,
     val lat: Double, val lon: Double, val t: Long, val poll: Boolean, val shared: Boolean, val votes: Map<String, Boolean>,
@@ -62,6 +62,8 @@ object Group {
     val connected = mutableStateOf(false)
     val error = mutableStateOf("")
     var foreground = false
+    /** Čas vlastního nezrušeného SOS, jinak 0. */
+    val sosAt = mutableStateOf(0L)
 
     private val none = Feed("")
     val active: Feed get() = feeds[code.value] ?: none
@@ -101,10 +103,15 @@ object Group {
         get() = flag("sosAll")
         set(v) { put("sosAll", v) }
 
+    var pinsAll: Boolean
+        get() = flag("pinsAll")
+        set(v) { put("pinsAll", v) }
+
     private fun ref(c: String) = db.getReference("groups").child(c)
 
     fun attach(c: Context) {
         app = c.applicationContext
+        sosAt.value = prefs().getLong("sosAt", 0)
         val current = prefs().getString("code", "").orEmpty()
         val saved = prefs().getStringSet("groups", emptySet())!!.toMutableSet()
         if (current.isNotEmpty()) saved += current
@@ -195,7 +202,7 @@ object Group {
         on(ref(c).child("chat").limitToLast(200)) { s ->
             feed.chat.value = s.children.map {
                 Msg(it.key!!, it.str("uid"), it.str("name"), it.str("text"), it.long("t"),
-                    it.child("sos").value == true, it.num("lat"), it.num("lon"), it.str("pin"))
+                    it.child("sos").value == true, it.num("lat"), it.num("lon"), it.str("pin"), it.child("clear").value == true)
             }
             cleanUp(feed)
             feed.chat.value.forEach { announce(feed, it) }
@@ -257,20 +264,40 @@ object Group {
     fun setKeepDays(d: Int) { ref(code.value).child("meta").child("keepDays").setValue(d) }
     fun clearChat() { ref(code.value).child("chat").removeValue() }
 
-    private fun message(c: String, text: String, sos: Boolean, lat: Double?, lon: Double?, pin: String?) {
+    private fun message(c: String, text: String, sos: Boolean, lat: Double?, lon: Double?, pin: String?, clear: Boolean = false) {
         ref(c).child("chat").push().setValue(mapOf(
             "uid" to uid, "name" to (feeds[c]?.names?.get(uid) ?: nick), "text" to text.take(500),
-            "t" to ServerValue.TIMESTAMP, "sos" to sos, "lat" to lat, "lon" to lon, "pin" to pin,
+            "t" to ServerValue.TIMESTAMP, "sos" to sos, "lat" to lat, "lon" to lon, "pin" to pin, "clear" to clear,
         ))
     }
+
+    fun deleteMessage(id: String) { ref(code.value).child("chat").child(id).removeValue() }
 
     fun send(text: String) {
         if (code.value.isNotEmpty() && text.isNotBlank()) message(code.value, text, false, null, null, null)
     }
 
-    fun sos(text: String, lat: Double?, lon: Double?) {
-        val targets = if (sosAll) feeds.keys.toList() else listOf(code.value)
-        targets.filter { it.isNotEmpty() }.forEach { message(it, text, true, lat, lon, null) }
+    private fun setSosAt(t: Long) { sosAt.value = t; prefs().edit().putLong("sosAt", t).apply() }
+
+    /** Začne poplach a vrátí jeho čas; poloha se může doplnit o chvíli později. */
+    fun startSos(): Long {
+        val t = System.currentTimeMillis()
+        setSosAt(t)
+        val targets = if (sosAll) feeds.keys.toSet() else setOf(code.value)
+        prefs().edit().putStringSet("sosTargets", targets).apply()
+        return t
+    }
+
+    private fun sosTargets() = prefs().getStringSet("sosTargets", emptySet())!!.filter { it in feeds }
+
+    fun sos(started: Long, text: String, lat: Double?, lon: Double?) {
+        if (sosAt.value != started) return   // poplach mezitím zrušen
+        sosTargets().forEach { message(it, text, true, lat, lon, null) }
+    }
+
+    fun allClear() {
+        sosTargets().forEach { message(it, "✅ Jsem v pořádku, poplach ruším.", false, null, null, null, true) }
+        setSosAt(0)
     }
 
     fun addPin(title: String, note: String, lat: Double, lon: Double, poll: Boolean, everywhere: Boolean) {
@@ -324,7 +351,10 @@ object Group {
 
     private fun announce(f: Feed, m: Msg) {
         if (m.uid == uid || !fresh(m.id, m.t)) return
-        if (m.sos) show(f, m.id, "sos", "SOS: ${m.name}", m.text, 1) {}
+        if (m.sos) show(f, m.id, "sos", "SOS: ${m.name}", m.text, 1) {
+            setStyle(NotificationCompat.BigTextStyle().bigText(m.text))
+        }
+        else if (m.clear) show(f, m.id, "sos", "Poplach zrušen: ${m.name}", m.text, 1) {}
         else if (!m.text.startsWith("📍")) show(f, m.id, "chat", m.name, m.text, 1) {}
     }
 

@@ -218,7 +218,7 @@ fun TrackMap(
     onPick: (Pt?) -> Unit = {}, onMarker: (String) -> Unit = {},
     onLongPress: (Double, Double, String) -> Unit = { _, _, _ -> },
     selecting: Boolean = false, onSelected: (DoubleArray) -> Unit = {},
-    metric: Metric = Metric.SPEED, fit: Boolean = false,
+    metric: Metric = Metric.SPEED, fit: Boolean = false, center: Pair<Double, Double>? = null,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -327,6 +327,14 @@ fun TrackMap(
                 val bounds = LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.lat, it.lon)) } }.build()
                 map?.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 60))
             } else map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(target.lat, target.lon), 14.0))
+            centered = true
+        }
+    }
+    var moved by remember(center == null) { mutableStateOf(false) }
+    LaunchedEffect(style, center) {
+        if (style != null && center != null && !moved) {
+            map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(center.first, center.second), 15.0))
+            moved = true
             centered = true
         }
     }

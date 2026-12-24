@@ -173,6 +173,7 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
         }
         if (adding) AddGroupDialog { adding = false }
         Spacer(Modifier.height(14.dp))
+        SosBanner(Modifier.padding(bottom = 14.dp))
         Hero(recording)
         Spacer(Modifier.height(14.dp))
         Button(
@@ -189,7 +190,9 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
         ) { Text(if (recording) "Ukončit lyžování" else "Začít lyžovat", fontSize = 24.sp) }
         if (denied && !recording) Text("Bez povolení přesné polohy nelze lyžování zaznamenat. Povol ho v nastavení telefonu.",
             color = MaterialTheme.colorScheme.error)
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
+        if (Group.sosAt.value == 0L) RescueButton(Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
         if (recording) {
             val last = Live.last.value
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -232,16 +235,20 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
     val pins = if (inGroup) Group.pins.value else emptyList()
     val markers = friends.map { Marker(it.uid, it.lat!!, it.lon!!, "${it.name} (${ago(it.t, t)})", "#7C3AED") } +
         pins.map { Marker(it.id, it.lat, it.lon, it.title, "#E8701F") } +
+        listOfNotNull(Group.chat.value.firstOrNull { inGroup && "sos:${it.id}" == focus && it.lat != null }?.let {
+            Marker("sos:${it.id}", it.lat!!, it.lon!!, "SOS ${it.name}", "#D7263D") }) +
         listOfNotNull(selected?.let { Marker("sel", it.lat, it.lon, "", "#111827") })
     val friend = friends.firstOrNull { it.uid == target }
     val pin = pins.firstOrNull { it.id == target }
-    val goal = friend?.let { it.lat!! to it.lon!! } ?: pin?.let { it.lat to it.lon }
+    val sos = if (inGroup) Group.chat.value.firstOrNull { "sos:${it.id}" == target && it.lat != null && it.lon != null } else null
+    val goal = friend?.let { it.lat!! to it.lon!! } ?: pin?.let { it.lat to it.lon } ?: sos?.let { it.lat!! to it.lon!! }
     val guide = if (here != null && goal != null) here to here.copy(lat = goal.first, lon = goal.second) else null
     Box(Modifier.fillMaxSize()) {
         TrackMap(points, here, Modifier.fillMaxSize(), markers, guide,
             onPick = { if (pick != null) pick(it) else own = it; target = null },
             onMarker = { target = it },
             onLongPress = { lat, lon, name -> if (inGroup) newPin = Triple(lat, lon, name) },
+            center = if (focus != null) goal else null,
             selecting = selecting, onSelected = { chosen = it; Offline.selecting.value = false })
         Column(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
             selected?.let {
@@ -391,6 +398,7 @@ private fun SettingsTab(openMaps: () -> Unit) {
         Option("Oznámení z chatu a špendlíků ze všech skupin", Group.notifyAll) { Group.notifyAll = it }
         Option("Moji polohu vidí všechny moje skupiny", Group.shareAll) { Group.shareAll = it }
         Option("SOS posílat do všech skupin", Group.sosAll) { Group.sosAll = it }
+        Option("Nové špendlíky zobrazit všem skupinám", Group.pinsAll) { Group.pinsAll = it }
         Spacer(Modifier.height(24.dp))
         Text("Baterie", fontWeight = FontWeight.Bold)
         Text("Aby telefon záznam neukončil, otevři informace o aplikaci a u baterie zvol „Neomezeno“.")

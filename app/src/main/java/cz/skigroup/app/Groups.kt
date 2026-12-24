@@ -41,7 +41,7 @@ fun GroupSwitcher(modifier: Modifier = Modifier, addGroup: () -> Unit) {
             Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (code.isNotEmpty()) { Dot(Color(Group.color(code)), 14); Spacer(Modifier.width(8.dp)) }
                 Text(if (code.isEmpty()) "Přidat skupinu" else Group.active.title, Modifier.weight(1f),
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (Group.codes.any { it != code && Group.unread(it) > 0 }) Dot()
                 if (code.isNotEmpty()) Text("  ▾")
             }
@@ -84,7 +84,7 @@ fun HoldSos(modifier: Modifier = Modifier) {
         })
     }) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(progress).background(Color(0x66000000)))
-        Text(if (sent) "SOS odesláno" else if (progress > 0) "Drž…" else "SOS  (podrž)", Modifier.align(Alignment.Center),
+        Text(if (sent) "SOS odesláno" else if (progress > 0.5f) "SOS (1s)" else if (progress > 0) "SOS (2s)" else "SOS  (podrž)", Modifier.align(Alignment.Center),
             color = Color.White, fontWeight = FontWeight.Black)
     }
 }

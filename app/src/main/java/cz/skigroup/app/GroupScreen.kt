@@ -4,6 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -32,15 +36,23 @@ fun service(c: Context, action: String) {
 
 @SuppressLint("MissingPermission")
 fun sendSos(c: Context) {
-    fun send(lat: Double?, lon: Double?) =
-        Group.sos("Potřebuju pomoc! " + if (lat == null) "(polohu se nepodařilo zjistit)" else "Jsem tady.", lat, lon)
+    val started = Group.startSos()
+    fun send(lat: Double?, lon: Double?, alt: Double?, acc: Double?) {
+        val text = if (lat == null || lon == null) "Potřebuju pomoc!\n(polohu se nepodařilo zjistit)" else {
+            val gps = String.format(java.util.Locale.US, "%.5f, %.5f", lat, lon)
+            "Potřebuju pomoc!\nGPS: $gps" +
+                (if (alt != null && acc != null) "\nVýška ${alt.roundToInt()} m, přesnost ±${acc.roundToInt()} m" else "") +
+                "\nhttps://maps.google.com/?q=" + gps.replace(" ", "")
+        }
+        Group.sos(started, text, lat, lon)
+    }
     val last = Live.last.value?.takeIf { System.currentTimeMillis() - it.t < 60_000 }
-    if (last != null) send(last.lat, last.lon)
+    if (last != null) send(last.lat, last.lon, last.alt, last.acc)
     else if (hasLocation(c)) LocationServices.getFusedLocationProviderClient(c)
         .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
-        .addOnSuccessListener { send(it?.latitude, it?.longitude) }
-        .addOnFailureListener { send(null, null) }
-    else send(null, null)
+        .addOnSuccessListener { send(it?.latitude, it?.longitude, it?.altitude, it?.accuracy?.toDouble()) }
+        .addOnFailureListener { send(null, null, null, null) }
+    else send(null, null, null, null)
     if (hasLocation(c)) { Group.sharing = true; service(c, RecorderService.REFRESH) }
 }
 
@@ -113,26 +125,47 @@ private fun People(showOnMap: (String) -> Unit, addGroup: () -> Unit) {
     var confirmSos by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     val me = Live.last.value
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val collator = remember { java.text.Collator.getInstance(java.util.Locale("cs")) }
+    val people = Group.members.value.sortedWith { x, y ->
+        if (x.uid == Group.uid) -1 else if (y.uid == Group.uid) 1 else collator.compare(x.name, y.name)
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Kód skupiny: ${Group.code.value}", fontWeight = FontWeight.Bold)
-                    Text("Sdílet moji polohu")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { confirmSos = true }, Modifier.fillMaxWidth().height(64.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC4162F), contentColor = Color.White)) {
+                    Text("SOS – potřebuju pomoc", fontWeight = FontWeight.Black)
                 }
-                Switch(share, { on ->
-                    if (!on || hasLocation(c)) { share = on; Group.sharing = on; service(c, RecorderService.REFRESH) }
-                })
+                SosBanner()
+                if (Group.sosAt.value == 0L) RescueButton(Modifier.fillMaxWidth())
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Kód skupiny: ${Group.code.value}", fontWeight = FontWeight.Bold)
+                        Text("Sdílet moji polohu")
+                    }
+                    Switch(share, { on ->
+                        if (!on || hasLocation(c)) { share = on; Group.sharing = on; service(c, RecorderService.REFRESH) }
+                    })
+                }
+                if (!hasLocation(c)) Text("Nejdřív povol polohu tlačítkem Začít lyžovat.")
+                OutlinedButton(onClick = { shareText(c, "Přidej se do mé skupiny ${Group.active.title} v aplikaci Skigroup. Kód: ${Group.code.value}\nhttps://github.com/Fojtik-Ondrej/skigroup/releases/latest") },
+                    Modifier.fillMaxWidth()) { Text("Pozvat do skupiny") }
+                OutlinedButton(onClick = { settings = true }, Modifier.fillMaxWidth()) { Text("Název a barva skupiny") }
+                OutlinedButton(onClick = addGroup, Modifier.fillMaxWidth()) { Text("Vytvořit nebo přidat další skupinu") }
+                TextButton(onClick = { confirmLeave = true }, Modifier.fillMaxWidth()) {
+                    Text("Opustit aktuální skupinu", color = MaterialTheme.colorScheme.error)
+                }
             }
-            if (!hasLocation(c)) Text("Nejdřív povol polohu tlačítkem Začít lyžovat.")
-            OutlinedButton(onClick = { shareText(c, "Přidej se do mé skupiny ${Group.active.title} v aplikaci Skigroup. Kód: ${Group.code.value}\nhttps://github.com/Fojtik-Ondrej/skigroup/releases/latest") },
-                Modifier.fillMaxWidth()) { Text("Pozvat do skupiny") }
-            OutlinedButton(onClick = addGroup, Modifier.fillMaxWidth()) { Text("Vytvořit nebo přidat další skupinu") }
-            OutlinedButton(onClick = { settings = true }, Modifier.fillMaxWidth()) { Text("Název a barva skupiny") }
-            Button(onClick = { confirmSos = true }, Modifier.fillMaxWidth().height(64.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("SOS – potřebuju pomoc") }
         }
-        items(Group.members.value) { m ->
+        item {
+            Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                HorizontalDivider(Modifier.weight(1f), thickness = 2.dp, color = Color(Group.color(Group.code.value)))
+                Text("Lidé ve skupině (${people.size})", Modifier.padding(horizontal = 12.dp), fontWeight = FontWeight.Bold)
+                HorizontalDivider(Modifier.weight(1f), thickness = 2.dp, color = Color(Group.color(Group.code.value)))
+            }
+        }
+        items(people, key = { it.uid }) { m ->
             ElevatedCard(Modifier.fillMaxWidth().clickable { if (m.lat != null) showOnMap(m.uid) }) {
                 Column(Modifier.padding(14.dp)) {
                     Text(m.name + if (m.uid == Group.uid) " (já)" else "", fontWeight = FontWeight.Bold)
@@ -146,10 +179,9 @@ private fun People(showOnMap: (String) -> Unit, addGroup: () -> Unit) {
                 }
             }
         }
-        item { TextButton(onClick = { confirmLeave = true }) { Text("Opustit skupinu") } }
     }
     if (confirmSos) Confirm("Poslat SOS celé skupině?", "Odešle se tvoje poloha. V ohrožení života volej 112.", "Poslat SOS",
-        { confirmSos = false }) { sendSos(c); share = true }
+        { confirmSos = false }) { sendSos(c); if (hasLocation(c)) share = true }
     if (confirmLeave) Confirm("Opustit skupinu?", "Vrátit se můžeš pomocí kódu.", "Opustit", { confirmLeave = false }) {
         Group.leave(Group.code.value); service(c, RecorderService.REFRESH)
     }
@@ -165,11 +197,13 @@ fun Confirm(title: String, text: String, yes: String, close: () -> Unit, action:
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Chat(showOnMap: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
     val list = Group.chat.value
     val state = rememberLazyListState()
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -188,9 +222,17 @@ private fun Chat(showOnMap: (String) -> Unit) {
             items(list, key = { it.id }) { m ->
                 val mine = m.uid == Group.uid
                 Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+                    var options by remember { mutableStateOf(false) }
+                    DropdownMenu(options, { options = false }) {
+                        DropdownMenuItem({ Text("Kopírovat text") }, { clipboard.setText(AnnotatedString(m.text)); options = false })
+                        if (m.lat != null && m.lon != null) DropdownMenuItem({ Text("Kopírovat souřadnice") }, {
+                            clipboard.setText(AnnotatedString(String.format(java.util.Locale.US, "%.5f, %.5f", m.lat, m.lon))); options = false
+                        })
+                        if (mine) DropdownMenuItem({ Text("Smazat") }, { Group.deleteMessage(m.id); options = false })
+                    }
                     Surface(
-                        modifier = Modifier.widthIn(max = 300.dp).clickable {
-                            if (m.sos && m.lat != null) showOnMap(m.uid)
+                        modifier = Modifier.widthIn(max = 300.dp).combinedClickable(onLongClick = { options = true }) {
+                            if (m.sos && m.lat != null) showOnMap("sos:${m.id}")
                             else if (m.pin.isNotEmpty() || m.text.startsWith("📍")) { Nav.pin.value = m.pin; Nav.page.value = 2 }
                         },
                         shape = RoundedCornerShape(20.dp, 20.dp, if (mine) 4.dp else 20.dp, if (mine) 20.dp else 4.dp),
@@ -270,7 +312,7 @@ fun NewPin(lat: Double, lon: Double, place: String, close: () -> Unit) {
     var title by remember { mutableStateOf(place) }
     var note by remember { mutableStateOf("") }
     var poll by remember { mutableStateOf(true) }
-    var everywhere by remember { mutableStateOf(false) }
+    var everywhere by remember { mutableStateOf(Group.pinsAll) }
     AlertDialog(
         onDismissRequest = close, title = { Text("Nový špendlík") },
         text = {

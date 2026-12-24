@@ -1,6 +1,8 @@
 package cz.skigroup.app
 
 import android.annotation.SuppressLint
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,7 +17,7 @@ import java.net.URL
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private data class Weather(val temp: Int, val wind: Int, val code: Int, val at: Long)
+private data class Weather(val temp: Int, val wind: Int, val code: Int, val at: Long, val place: String)
 private var cached: Weather? = null
 
 private fun describe(code: Int) = when (code) {
@@ -42,9 +44,10 @@ fun WeatherCard() {
             Thread {
                 runCatching {
                     val now = JSONObject(URL(url).readText()).getJSONObject("current")
+                    val place = placeAt(context.applicationContext, l.latitude, l.longitude)?.name.orEmpty()
                     Weather(now.getDouble("temperature_2m").roundToInt(), now.getDouble("wind_speed_10m").roundToInt(),
-                        now.getInt("weather_code"), System.currentTimeMillis())
-                }.onSuccess { cached = it; weather = it }
+                        now.getInt("weather_code"), System.currentTimeMillis(), place)
+                }.onSuccess { w -> Handler(Looper.getMainLooper()).post { cached = w; weather = w } }
             }.start()
         }
     }
@@ -54,7 +57,7 @@ fun WeatherCard() {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(icon, style = MaterialTheme.typography.headlineMedium)
                 Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                    Text(text, fontWeight = FontWeight.Bold)
+                    Text(if (it.place.isEmpty()) text else "${it.place}: $text", fontWeight = FontWeight.Bold)
                     Text("vítr ${it.wind} km/h  •  Open-Meteo", style = MaterialTheme.typography.labelSmall)
                 }
                 Text("${it.temp} °C", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
