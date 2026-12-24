@@ -92,6 +92,7 @@ private fun trackJson(p: List<Pt>, metric: Metric): String {
 private fun pisteFile(c: Context) = File(c.filesDir, "pistes.geojson")
 
 /** Stáhne sjezdovky a lanovky z OpenStreetMap a uloží je pro použití bez internetu. */
+@Synchronized
 private fun downloadPistes(c: Context, b: DoubleArray) {
     val box = "${b[0]},${b[1]},${b[2]},${b[3]}"
     val query = "[out:json][timeout:60];(way[\"piste:type\"=\"downhill\"]($box);way[\"aerialway\"]($box););out geom;"
