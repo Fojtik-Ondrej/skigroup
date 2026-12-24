@@ -68,7 +68,7 @@ fun hasLocation(c: Context) =
 
 fun date(t: Long, pattern: String) = SimpleDateFormat(pattern, Locale("cs")).format(Date(t))
 fun km(m: Double) = String.format(Locale("cs"), "%.1f km", m / 1000)
-private fun num(v: Double) = String.format(Locale("cs"), "%.0f", v)
+fun num(v: Double) = String.format(Locale("cs"), "%.0f", v)
 private fun duration(ms: Long) = "${ms / 3_600_000} h ${ms / 60_000 % 60} min"
 
 @Composable
