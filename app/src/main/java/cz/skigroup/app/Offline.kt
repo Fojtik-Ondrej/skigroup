@@ -80,15 +80,29 @@ val COUNTRIES = listOf("CZ" to "Česko", "PL" to "Polsko", "SK" to "Slovensko", 
 
 fun plain(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").replace("ł", "l")
 
+private val GENERIC = setOf("ski", "areal", "skiareal", "skicentrum", "centrum", "center", "resort", "arena", "park",
+    "osrodek", "narciarski", "stacja", "skigebiet", "stredisko")
+
+private fun words(s: String) = plain(s).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+
+/** Stačí shoda části slova; obecná slova jako "ski areál" se neberou, pokud je zadané i něco dalšího. */
+fun searchResorts(all: List<Resort>, query: String): List<Resort> {
+    val typed = words(query)
+    val wanted = typed.filter { it !in GENERIC }.ifEmpty { typed }
+    if (wanted.isEmpty()) return all
+    return all.map { r -> r to wanted.count { plain(r.name).contains(it) } }
+        .filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
+}
+
 /** Seznam lyžařských areálů z OpenStreetMap; po prvním načtení zůstane uložený v telefonu. */
 fun loadResorts(c: Context, iso: String, done: (List<Resort>?) -> Unit) {
     val main = Handler(Looper.getMainLooper())
-    val cache = File(c.filesDir, "resorts-$iso.json")
+    val cache = File(c.filesDir, "resorts2-$iso.json")
     Thread {
         val result = runCatching {
             val text = if (cache.exists()) cache.readText() else {
                 val q = "[out:json][timeout:120];area[\"ISO3166-1\"=\"$iso\"][\"admin_level\"=\"2\"]->.a;" +
-                    "nwr[\"landuse\"=\"winter_sports\"][\"name\"](area.a);out tags bb;"
+                    "(nwr[\"landuse\"=\"winter_sports\"][\"name\"](area.a);relation[\"site\"=\"piste\"][\"name\"](area.a););out tags bb;"
                 val con = URL("https://overpass-api.de/api/interpreter").openConnection() as HttpURLConnection
                 con.requestMethod = "POST"
                 con.doOutput = true

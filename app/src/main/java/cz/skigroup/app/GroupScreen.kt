@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -86,8 +87,8 @@ private fun JoinGroup() {
     var message by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Lyžařská skupina", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        OutlinedTextField(nick, { nick = it }, label = { Text("Přezdívka") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(code, { code = it.uppercase().take(6) }, label = { Text("Kód skupiny od kamaráda") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(nick, { nick = it }, label = { Text("Přezdívka") }, singleLine = true, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(code, { code = it.uppercase().take(6) }, label = { Text("Kód skupiny od kamaráda") }, singleLine = true, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth())
         Button(onClick = { message = "Připojuji…"; Group.join(nick, code, false) { message = it.orEmpty() } }, Modifier.fillMaxWidth()) { Text("Připojit se") }
         OutlinedButton(onClick = { message = "Zakládám…"; Group.join(nick, Group.newCode(), true) { message = it.orEmpty() } }, Modifier.fillMaxWidth()) { Text("Založit novou skupinu") }
         Text(message)
@@ -170,18 +171,31 @@ private fun Chat(showOnMap: (String) -> Unit) {
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(list, key = { it.id }) { m ->
-                Card(Modifier.fillMaxWidth().clickable { if (m.sos && m.lat != null) showOnMap(m.uid) },
-                    colors = if (m.sos) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer) else CardDefaults.cardColors()) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text("${m.name}  •  ${date(m.t, "d. M. H:mm")}", style = MaterialTheme.typography.labelSmall)
-                        Text((if (m.sos) "🆘 " else "") + m.text)
+                val mine = m.uid == Group.uid
+                Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+                    Surface(
+                        modifier = Modifier.widthIn(max = 300.dp).clickable { if (m.sos && m.lat != null) showOnMap(m.uid) },
+                        shape = RoundedCornerShape(20.dp, 20.dp, if (mine) 4.dp else 20.dp, if (mine) 20.dp else 4.dp),
+                        color = when {
+                            m.sos -> MaterialTheme.colorScheme.errorContainer
+                            mine -> MaterialTheme.colorScheme.primaryContainer
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        shadowElevation = 1.dp,
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                            Text((if (mine) "" else "${m.name}  •  ") + date(m.t, "d. M. H:mm"), style = MaterialTheme.typography.labelSmall)
+                            Text((if (m.sos) "🆘 " else "") + m.text)
+                        }
                     }
                 }
             }
         }
-        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Zpráva") })
-            TextButton(onClick = { Group.send(text); text = "" }) { Text("Odeslat") }
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Napiš zprávu…") },
+                shape = RoundedCornerShape(28.dp), maxLines = 4)
+            Spacer(Modifier.width(8.dp))
+            FilledIconButton(onClick = { Group.send(text); text = "" }, Modifier.size(52.dp)) { Text("➤") }
         }
     }
     if (confirm) Confirm("Smazat celý chat?", "Smaže se všem a nejde to vrátit.", "Smazat", { confirm = false }) { Group.clearChat() }

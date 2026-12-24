@@ -40,7 +40,8 @@ fun OfflineScreen(back: () -> Unit, selectOnMap: () -> Unit) {
 @Composable
 private fun Resorts() {
     val c = LocalContext.current
-    var country by remember { mutableStateOf("PL") }
+    val prefs = remember { c.getSharedPreferences("skigroup", android.content.Context.MODE_PRIVATE) }
+    var country by remember { mutableStateOf(prefs.getString("country", "CZ")!!) }
     var query by remember { mutableStateOf("") }
     var resorts by remember { mutableStateOf<List<Resort>?>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -55,13 +56,13 @@ private fun Resorts() {
     }
     Column(Modifier.padding(horizontal = 12.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            COUNTRIES.forEach { (iso, name) -> FilterChip(country == iso, { country = iso }, { Text(name) }) }
+            COUNTRIES.forEach { (iso, name) -> FilterChip(country == iso, { country = iso; prefs.edit().putString("country", iso).apply() }, { Text(name) }) }
         }
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Hledat areál") }, singleLine = true)
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Hledat areál") }, singleLine = true, shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
         if (loading) Text("Načítám seznam areálů…", Modifier.padding(12.dp))
         else if (resorts == null) TextButton(onClick = { attempt++ }) { Text("Seznam se nepodařilo načíst. Zkusit znovu") }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(resorts.orEmpty().filter { plain(it.name).contains(plain(query)) }) { r ->
+            items(searchResorts(resorts.orEmpty(), query)) { r ->
                 Text(r.name, Modifier.fillMaxWidth().clickable { chosen = r }.padding(14.dp))
                 HorizontalDivider()
             }

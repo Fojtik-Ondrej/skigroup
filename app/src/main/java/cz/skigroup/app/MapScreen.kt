@@ -20,6 +20,10 @@ import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Card
+import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,15 +99,19 @@ private fun pisteFile(c: Context) = File(c.filesDir, "pistes.geojson")
 @Synchronized
 private fun downloadPistes(c: Context, b: DoubleArray) {
     val box = "${b[0]},${b[1]},${b[2]},${b[3]}"
-    val query = "[out:json][timeout:60];(way[\"piste:type\"=\"downhill\"]($box);way[\"aerialway\"]($box););out geom;"
-    val con = URL("https://overpass-api.de/api/interpreter").openConnection() as HttpURLConnection
-    con.requestMethod = "POST"
-    con.doOutput = true
-    con.connectTimeout = 20_000
-    con.readTimeout = 90_000
-    con.setRequestProperty("User-Agent", "Skigroup/0.1")
-    con.outputStream.use { it.write(("data=" + URLEncoder.encode(query, "UTF-8")).toByteArray()) }
-    val elements = JSONObject(con.inputStream.bufferedReader().readText()).getJSONArray("elements")
+    val query = "[out:json][timeout:60];(way[\"piste:type\"=\"downhill\"]($box);way[\"aerialway\"]($box););out tags geom;"
+    fun fetch(server: String): JSONArray {
+        val con = URL(server).openConnection() as HttpURLConnection
+        con.requestMethod = "POST"
+        con.doOutput = true
+        con.connectTimeout = 7_000
+        con.readTimeout = 30_000
+        con.setRequestProperty("User-Agent", "Skigroup/0.1")
+        con.outputStream.use { it.write(("data=" + URLEncoder.encode(query, "UTF-8")).toByteArray()) }
+        return JSONObject(con.inputStream.bufferedReader().readText()).getJSONArray("elements")
+    }
+    val elements = runCatching { fetch("https://overpass-api.de/api/interpreter") }
+        .getOrElse { fetch("https://overpass.kumi.systems/api/interpreter") }
     val f = JSONArray()
     for (i in 0 until elements.length()) {
         val e = elements.getJSONObject(i)
@@ -171,6 +179,8 @@ private fun markersJson(list: List<Marker>): String {
 }
 
 private val pisteWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+private const val PISTE_ZOOM = 12.2f
+private val pistesLoading = mutableStateOf(0)
 private val pisteBusy = java.util.Collections.synchronizedSet(HashSet<String>())
 
 /** Při prohlížení mapy stáhne sjezdovky a lanovky pro viditelné čtverce a nechá si je v telefonu. */
@@ -181,14 +191,22 @@ private fun loadVisiblePistes(c: Context, south: Double, west: Double, north: Do
     val ys = floor(south / 0.1).toInt()..floor(north / 0.1).toInt()
     val xs = floor(west / 0.15).toInt()..floor(east / 0.15).toInt()
     if ((ys.last - ys.first + 1) * (xs.last - xs.first + 1) > 9) return
-    for (y in ys) for (x in xs) {
-        val key = "$y,$x"
-        if (prefs.getBoolean(key, false) || !pisteBusy.add(key)) continue
-        pisteWorker.execute {
-            val ok = runCatching { downloadPistes(app, doubleArrayOf(y * 0.1, x * 0.15, (y + 1) * 0.1, (x + 1) * 0.15)) }.isSuccess
-            if (ok) { prefs.edit().putBoolean(key, true).apply(); main.post { Offline.version.value++ } }
-            // Po chybě (bez signálu) se zkusí znovu nejdřív za minutu.
-            if (ok) pisteBusy.remove(key) else main.postDelayed({ pisteBusy.remove(key) }, 60_000)
+    val missing = ys.flatMap { y -> xs.map { x -> y to x } }
+        .filter { (y, x) -> !prefs.getBoolean("$y,$x", false) && pisteBusy.add("$y,$x") }
+    if (missing.isEmpty()) return
+    pistesLoading.value++
+    pisteWorker.execute {
+        val box = doubleArrayOf(missing.minOf { it.first } * 0.1, missing.minOf { it.second } * 0.15,
+            (missing.maxOf { it.first } + 1) * 0.1, (missing.maxOf { it.second } + 1) * 0.15)
+        val ok = runCatching { downloadPistes(app, box) }.isSuccess
+        val keys = missing.map { "${it.first},${it.second}" }
+        main.post {
+            pistesLoading.value--
+            if (ok) {
+                prefs.edit().apply { keys.forEach { putBoolean(it, true) } }.apply()
+                pisteBusy.removeAll(keys.toSet())
+                Offline.version.value++
+            } else main.postDelayed({ pisteBusy.removeAll(keys.toSet()) }, 20_000)
         }
     }
 }
@@ -253,7 +271,7 @@ fun TrackMap(
                 true
             }
             m.addOnCameraIdleListener {
-                if (m.cameraPosition.zoom >= 11.5) m.projection.visibleRegion.latLngBounds.let {
+                if (m.cameraPosition.zoom >= PISTE_ZOOM) m.projection.visibleRegion.latLngBounds.let {
                     loadVisiblePistes(context, it.latitudeSouth, it.longitudeWest, it.latitudeNorth, it.longitudeEast)
                 }
             }
@@ -265,14 +283,17 @@ fun TrackMap(
                         lineCap(Property.LINE_CAP_ROUND)))
                 }
                 layer("pistes", 3f, 0.7f)
-                (s.getLayer("pistes") as LineLayer).setFilter(Expression.neq(Expression.get("lift"), true))
+                (s.getLayer("pistes") as LineLayer).also {
+                    it.setFilter(Expression.neq(Expression.get("lift"), true))
+                    it.minZoom = PISTE_ZOOM
+                }
                 s.addLayer(LineLayer("lifts", "pistes").withProperties(
                     lineColor(Expression.get("color")), lineWidth(2.5f), lineDasharray(arrayOf(2f, 1f)))
-                    .also { it.setFilter(Expression.eq(Expression.get("lift"), true)) })
+                    .also { it.setFilter(Expression.eq(Expression.get("lift"), true)); it.minZoom = PISTE_ZOOM })
                 s.addLayer(SymbolLayer("pisteNames", "pistes").withProperties(
                     symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), textField(Expression.get("name")),
                     textFont(arrayOf("Noto Sans Regular")), textSize(11f), textHaloColor("#FFFFFF"), textHaloWidth(1.5f))
-                    .also { it.minZoom = 13f })
+                    .also { it.minZoom = 13.5f })
                 layer("track", 5f, 1f)
                 layer("guide", 2f, 1f)
                 s.addSource(GeoJsonSource("markers"))
@@ -315,6 +336,9 @@ fun TrackMap(
     }
     Box(modifier) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        if (pistesLoading.value > 0) Card(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
+            Text("Načítám sjezdovky a vleky…", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        }
         if (selecting) {
             var from by remember { mutableStateOf<Offset?>(null) }
             var to by remember { mutableStateOf<Offset?>(null) }

@@ -76,22 +76,23 @@ private fun App() {
     var tab by remember { mutableIntStateOf(0) }
     var openDay by remember { mutableStateOf<Long?>(null) }
     var folder by remember { mutableStateOf("") }
+    var fromHome by remember { mutableStateOf(false) }
     var focus by remember { mutableStateOf<String?>(null) }
     var maps by remember { mutableStateOf(false) }
     Scaffold(bottomBar = {
         NavigationBar {
             listOf(R.drawable.ic_ski to "Lyžuj", R.drawable.ic_map to "Mapa", R.drawable.ic_group to "Skupina", R.drawable.ic_days to "Dny", R.drawable.ic_more to "Víc").forEachIndexed { i, (icon, name) ->
-                NavigationBarItem(selected = tab == i, onClick = { tab = i; openDay = null; focus = null; maps = false; Offline.selecting.value = false },
+                NavigationBarItem(selected = tab == i, onClick = { tab = i; openDay = null; fromHome = false; focus = null; maps = false; Offline.selecting.value = false },
                     icon = { Icon(painterResource(icon), null) }, label = { Text(name) })
             }
         }
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
-                0 -> Ski()
+                0 -> Ski({ openDay = it; fromHome = true; tab = 3 }) { tab = 2 }
                 1 -> MapTab(Live.points.value, Live.last.value, true, focus)
                 2 -> GroupScreen { focus = it; tab = 1 }
-                3 -> openDay?.let { DayDetail(it) { openDay = null } } ?: Days(folder, { folder = it }) { openDay = it }
+                3 -> openDay?.let { DayDetail(it) { openDay = null; if (fromHome) { fromHome = false; tab = 0 } } } ?: Days(folder, { folder = it }) { openDay = it }
                 else -> if (maps) OfflineScreen({ maps = false }) { Offline.selecting.value = true; maps = false; tab = 1 }
                     else SettingsTab { maps = true }
             }
@@ -126,7 +127,7 @@ private fun StatGrid(s: Stats) {
 }
 
 @Composable
-private fun Ski() {
+private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
     val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
@@ -135,11 +136,7 @@ private fun Ski() {
         if (hasLocation(context)) service(context, RecorderService.START) else denied = true
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-            .background(Brush.linearGradient(listOf(Color(0xFF062A50), Color(0xFF0B5CAD), Color(0xFF2E8BDB)))).padding(22.dp)) {
-            Text("Skigroup", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color.White)
-            Text(if (recording) "Lyžování se zaznamenává" else date(System.currentTimeMillis(), "EEEE d. MMMM"), color = Color(0xFFD6E8FF))
-        }
+        Hero(recording)
         Spacer(Modifier.height(14.dp))
         Button(
             onClick = {
@@ -164,7 +161,7 @@ private fun Ski() {
             }
             Spacer(Modifier.height(8.dp))
             StatGrid(Live.stats.value)
-        }
+        } else HomeCards(openDay, openGroup)
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
@@ -385,7 +382,7 @@ private fun SettingsTab(openMaps: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         Text("Baterie", fontWeight = FontWeight.Bold)
-        Text("Aby Samsung záznam neukončil, otevři informace o aplikaci a u baterie zvol „Neomezeno“.")
+        Text("Aby telefon záznam neukončil, otevři informace o aplikaci a u baterie zvol „Neomezeno“.")
         OutlinedButton(onClick = {
             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
         }) { Text("Otevřít informace o aplikaci") }
