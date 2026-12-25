@@ -29,6 +29,11 @@ fun OfflineScreen(back: () -> Unit, selectOnMap: () -> Unit) {
             listOf("Skiareály", "Jinak", "Stažené").forEachIndexed { i, n -> Tab(page == i, { page = i }, text = { Text(n) }) }
         }
         if (Offline.status.value.isNotEmpty()) Text(Offline.status.value, Modifier.padding(12.dp), fontWeight = FontWeight.Bold)
+        Offline.retry.value?.let { (area, label) ->
+            val context = LocalContext.current
+            Button(onClick = { Offline.retry.value = null; Offline.start(context, area, label) },
+                Modifier.padding(horizontal = 12.dp)) { Text("Zkusit sjezdovky a vleky znovu") }
+        }
         when (page) {
             0 -> Resorts()
             1 -> Other(selectOnMap)

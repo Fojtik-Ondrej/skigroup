@@ -58,13 +58,15 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         Group.foreground = true
         Group.online(true)
+        ListenService.sync(this)
     }
 
     override fun onStop() {
         super.onStop()
         Group.foreground = false
         // Bez běžícího záznamu a sdílení se spojení zavře, ať nežere baterii.
-        if (Store.activeId(this) == 0L && !Group.sharing) Group.online(false)
+        if (Store.activeId(this) == 0L && !Group.sharing && !Group.background) Group.online(false)
+        ListenService.sync(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -162,8 +164,10 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     val recording = Live.recording.value
+    var gpsOff by remember { mutableStateOf(false) }
+    val withGps = rememberWithGps { gpsOff = true }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (hasLocation(context)) service(context, RecorderService.START) else denied = true
+        if (hasLocation(context)) withGps { gpsOff = false; service(context, RecorderService.START) } else denied = true
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         var adding by remember { mutableStateOf(false) }
@@ -190,6 +194,10 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
         ) { Text(if (recording) "Ukončit lyžování" else "Začít lyžovat", fontSize = 24.sp) }
         if (denied && !recording) Text("Bez povolení přesné polohy nelze lyžování zaznamenat. Povol ho v nastavení telefonu.",
             color = MaterialTheme.colorScheme.error)
+        if (gpsOff && !recording) Text("Lyžování se nespustilo, protože je vypnutá poloha (GPS).", color = MaterialTheme.colorScheme.error)
+        val time = now()
+        if (recording && remember(time) { !gpsOn(context) }) Text("Poloha (GPS) je vypnutá, záznam se teď neukládá!",
+            color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         if (Group.sosAt.value == 0L) RescueButton(Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
@@ -391,11 +399,13 @@ private fun SettingsTab(openMaps: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Oznámení ze skupiny", fontWeight = FontWeight.Bold)
-                Text("Chodí, když běží lyžování nebo sdílení polohy. SOS chodí i při vypnutém přepínači.", style = MaterialTheme.typography.bodySmall)
+                Text("SOS chodí i při vypnutém přepínači.", style = MaterialTheme.typography.bodySmall)
             }
             Switch(notify, { notify = it; Group.notify = it })
         }
         Option("Oznámení z chatu a špendlíků ze všech skupin", Group.notifyAll) { Group.notifyAll = it }
+        Option("Oznámení i bez lyžování a sdílení polohy", Group.background) { Group.background = it; ListenService.sync(context) }
+        Text("Aplikace pak běží na pozadí a v liště má trvalé tiché oznámení.", style = MaterialTheme.typography.bodySmall)
         Option("Moji polohu vidí všechny moje skupiny", Group.shareAll) { Group.shareAll = it }
         Option("SOS posílat do všech skupin", Group.sosAll) { Group.sosAll = it }
         Option("Nové špendlíky zobrazit všem skupinám", Group.pinsAll) { Group.pinsAll = it }

@@ -103,6 +103,9 @@ object Group {
         get() = flag("sosAll")
         set(v) { put("sosAll", v) }
 
+    var background: Boolean
+        get() = flag("background")
+        set(v) { put("background", v) }
     var pinsAll: Boolean
         get() = flag("pinsAll")
         set(v) { put("pinsAll", v) }

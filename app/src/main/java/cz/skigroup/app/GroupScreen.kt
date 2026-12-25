@@ -125,6 +125,7 @@ private fun People(showOnMap: (String) -> Unit, addGroup: () -> Unit) {
     var confirmSos by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     val me = Live.last.value
+    val withGps = rememberWithGps {}
     val collator = remember { java.text.Collator.getInstance(java.util.Locale("cs")) }
     val people = Group.members.value.sortedWith { x, y ->
         if (x.uid == Group.uid) -1 else if (y.uid == Group.uid) 1 else collator.compare(x.name, y.name)
@@ -145,7 +146,8 @@ private fun People(showOnMap: (String) -> Unit, addGroup: () -> Unit) {
                         Text("Sdílet moji polohu")
                     }
                     Switch(share, { on ->
-                        if (!on || hasLocation(c)) { share = on; Group.sharing = on; service(c, RecorderService.REFRESH) }
+                        fun apply() { share = on; Group.sharing = on; service(c, RecorderService.REFRESH) }
+                        if (!on) apply() else if (hasLocation(c)) withGps { apply() }
                     })
                 }
                 if (!hasLocation(c)) Text("Nejdřív povol polohu tlačítkem Začít lyžovat.")
@@ -246,7 +248,7 @@ private fun Chat(showOnMap: (String) -> Unit) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                             if (!mine) Text(m.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.secondary)
-                            Text((if (m.sos) "🆘 " else "") + m.text, style = MaterialTheme.typography.bodyLarge)
+                            Text(linked((if (m.sos) "🆘 " else "") + m.text, MaterialTheme.colorScheme.primary), style = MaterialTheme.typography.bodyLarge)
                             if (m.pin.isNotEmpty()) Text("Otevřít špendlík ›", color = MaterialTheme.colorScheme.secondary,
                                 style = MaterialTheme.typography.labelLarge)
                             Text(date(m.t, "d. M. H:mm"), style = MaterialTheme.typography.labelSmall)
@@ -323,8 +325,9 @@ fun NewPin(lat: Double, lon: Double, place: String, close: () -> Unit) {
                     Checkbox(poll, { poll = it }); Text("Anketa Přijdu / Nepřijdu")
                 }
                 if (Group.feeds.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Zobrazit všem skupinám", Modifier.weight(1f))
                     Switch(everywhere, { everywhere = it })
+                    Spacer(Modifier.width(12.dp))
+                    Text("Zobrazit všem skupinám", Modifier.weight(1f))
                 }
             }
         },

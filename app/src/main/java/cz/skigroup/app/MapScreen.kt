@@ -105,13 +105,22 @@ private fun downloadPistes(c: Context, b: DoubleArray) {
         con.requestMethod = "POST"
         con.doOutput = true
         con.connectTimeout = 7_000
-        con.readTimeout = 30_000
-        con.setRequestProperty("User-Agent", "Skigroup/0.1")
+        con.readTimeout = 45_000
+        con.setRequestProperty("User-Agent", "Skigroup/0.1 (+https://github.com/Fojtik-Ondrej/skigroup)")
         con.outputStream.use { it.write(("data=" + URLEncoder.encode(query, "UTF-8")).toByteArray()) }
-        return JSONObject(con.inputStream.bufferedReader().readText()).getJSONArray("elements")
+        val answer = JSONObject(con.inputStream.bufferedReader().readText())
+        // Přetížený server umí odpovědět "úspěšně", ale neúplně.
+        check(!answer.optString("remark").contains("error", true)) { answer.optString("remark") }
+        return answer.getJSONArray("elements")
     }
-    val elements = runCatching { fetch("https://overpass-api.de/api/interpreter") }
-        .getOrElse { fetch("https://overpass.kumi.systems/api/interpreter") }
+    val servers = listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+    var found: JSONArray? = null
+    var last: Exception? = null
+    for (attempt in 0 until 4) {
+        try { found = fetch(servers[attempt % 2]); break }
+        catch (e: Exception) { last = e; Thread.sleep(2000L * (attempt + 1)) }
+    }
+    val elements = found ?: throw last!!
     val f = JSONArray()
     for (i in 0 until elements.length()) {
         val e = elements.getJSONObject(i)
@@ -137,17 +146,37 @@ private fun downloadPistes(c: Context, b: DoubleArray) {
     pisteFile(c).writeText(collection(f))
 }
 
+/** Velké oblasti se stahují po menších kusech; co už v telefonu je, se přeskočí. Vrací počet nepovedených kusů. */
+private fun downloadPisteArea(c: Context, a: DoubleArray, progress: (Int, Int) -> Unit): Int {
+    val prefs = c.getSharedPreferences("pistes", Context.MODE_PRIVATE)
+    val blocks = (floor(a[0] / 0.1).toInt()..floor(a[2] / 0.1).toInt()).chunked(2).flatMap { ys ->
+        (floor(a[1] / 0.15).toInt()..floor(a[3] / 0.15).toInt()).chunked(2).map { xs -> ys to xs }
+    }
+    var failed = 0
+    blocks.forEachIndexed { i, (ys, xs) ->
+        progress(i + 1, blocks.size)
+        val keys = ys.flatMap { y -> xs.map { "$y,$it" } }
+        if (keys.all { prefs.getBoolean(it, false) }) return@forEachIndexed
+        val box = doubleArrayOf(ys.first() * 0.1, xs.first() * 0.15, (ys.last() + 1) * 0.1, (xs.last() + 1) * 0.15)
+        if (runCatching { downloadPistes(c, box) }.isSuccess) prefs.edit().apply { keys.forEach { putBoolean(it, true) } }.apply()
+        else failed++
+    }
+    return failed
+}
+
 /** Stáhne podklad mapy a sjezdovky pro Szczyrk. Zprávy o průběhu vrací na hlavním vlákně. */
 fun downloadOffline(c: Context, area: DoubleArray = SZCZYRK, label: String = "Szczyrk", report: (String) -> Unit) {
     MapLibre.getInstance(c)
     val main = Handler(Looper.getMainLooper())
     report("Stahuji sjezdovky…")
     Thread {
-        val pistes = runCatching { downloadPistes(c.applicationContext, area) }.isSuccess
+        val failed = downloadPisteArea(c.applicationContext, area) { i, n -> main.post { report("Stahuji sjezdovky a vleky… $i z $n") } }
         main.post {
-            val note = if (pistes) "" else " (sjezdovky se stáhnout nepodařilo, zkus to znovu)"
+            Offline.retry.value = if (failed > 0) area to label else null
+            val note = if (failed == 0) "" else " (část sjezdovek a vleků se nestáhla, zkus to za chvíli znovu)"
             val bounds = LatLngBounds.from(area[2], area[3], area[0], area[1])
             val def = OfflineTilePyramidRegionDefinition(STYLE, bounds, 9.0, 14.0, c.resources.displayMetrics.density)
+            Offline.list(c) { list -> list.filter { it.first == label }.forEach { Offline.delete(it.second) {} } }
             OfflineManager.getInstance(c).createOfflineRegion(def, label.toByteArray(), object : OfflineManager.CreateOfflineRegionCallback {
                 override fun onCreate(offlineRegion: OfflineRegion) {
                     offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {

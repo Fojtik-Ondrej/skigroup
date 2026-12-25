@@ -22,6 +22,8 @@ object Offline {
     val status = mutableStateOf("")
     val version = mutableStateOf(0)
     val selecting = mutableStateOf(false)
+    /** Oblast, u které se nepovedly všechny sjezdovky. */
+    val retry = mutableStateOf<Pair<DoubleArray, String>?>(null)
     private const val MAX_TILES = 3000
 
     fun around(south: Double, west: Double, north: Double, east: Double, km: Double): DoubleArray {

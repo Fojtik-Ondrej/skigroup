@@ -91,8 +91,13 @@ fun Days(folder: String, setFolder: (String) -> Unit, open: (Long) -> Unit) {
                 if (folder.isEmpty()) Text("Moje lyžování", Modifier.padding(top = 8.dp, bottom = 10.dp),
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 else TextButton(onClick = { setFolder(folder.substringBeforeLast("/", "")) }) { Text("‹ $folder") }
+                val time = inside.sumOf { it.stats.durationMs }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Tile("${inside.size}", "záznamů", Modifier.weight(1f))
+                    Tile("${time / 3_600_000} h ${time / 60_000 % 60} min", "celkový čas", Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Tile(km(inside.sumOf { it.stats.skiM }), "na lyžích", Modifier.weight(1f))
                     Tile(num(inside.maxOfOrNull { it.stats.maxKmh } ?: 0.0), "max km/h", Modifier.weight(1f))
                 }
