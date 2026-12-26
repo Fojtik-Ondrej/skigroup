@@ -105,6 +105,8 @@ private fun App() {
         }
         return
     }
+    LaunchedEffect(Unit) { Update.check(context) }
+    UpdateDialog()
     // Při psaní se spodní lišta schová, aby pole bylo těsně nad klávesnicí.
     val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(bottomBar = {
@@ -238,6 +240,7 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
     var chosen by remember { mutableStateOf<DoubleArray?>(null) }
     val selecting = group && Offline.selecting.value
     val t = now()
+    var pressed by remember { mutableStateOf<Triple<Double, Double, String>?>(null) }
     val inGroup = group && Group.code.value.isNotEmpty()
     val friends = if (inGroup) Group.members.value.filter { it.uid != Group.uid && it.lat != null } else emptyList()
     val pins = if (inGroup) Group.pins.value else emptyList()
@@ -245,6 +248,8 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
         pins.map { Marker(it.id, it.lat, it.lon, it.title, "#E8701F") } +
         listOfNotNull(Group.chat.value.firstOrNull { inGroup && "sos:${it.id}" == focus && it.lat != null }?.let {
             Marker("sos:${it.id}", it.lat!!, it.lon!!, "SOS ${it.name}", "#D7263D") }) +
+        listOfNotNull(Navigation.goal.value?.takeIf { group }?.let { Marker("goal", it.lat, it.lon, "Cíl", "#FF2D95") }) +
+        listOfNotNull(Navigation.start.value?.takeIf { group && Navigation.goal.value != null }?.let { Marker("start", it.lat, it.lon, "Start", "#1F8A4C") }) +
         listOfNotNull(selected?.let { Marker("sel", it.lat, it.lon, "", "#111827") })
     val friend = friends.firstOrNull { it.uid == target }
     val pin = pins.firstOrNull { it.id == target }
@@ -254,8 +259,10 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
     Box(Modifier.fillMaxSize()) {
         TrackMap(points, here, Modifier.fillMaxSize(), markers, guide,
             onPick = { if (pick != null) pick(it) else own = it; target = null },
+            onTap = if (group && Navigation.pickingStart.value) { lat, lon -> Navigation.startAt(context, Pos(lat, lon)) } else null,
+            route = if (group) Navigation.legs.value else emptyList(),
             onMarker = { target = it },
-            onLongPress = { lat, lon, name -> if (inGroup) newPin = Triple(lat, lon, name) },
+            onLongPress = { lat, lon, name -> if (group) pressed = Triple(lat, lon, name) },
             center = if (focus != null) goal else null,
             selecting = selecting, onSelected = { chosen = it; Offline.selecting.value = false })
         Column(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
@@ -267,11 +274,21 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
             friend?.let {
                 Card(Modifier.clickable { target = null }) {
                     Text(it.name + (here?.let { h -> ": " + distanceText(h, it.lat!!, it.lon!!) } ?: "") + "  •  ${ago(it.t, t)}", Modifier.padding(12.dp))
+                    TextButton(onClick = { Navigation.to(context, it.lat!!, it.lon!!, it.name); target = null }) { Text("Navigovat") }
                 }
             }
-            pin?.let { Card { PinBody(it); TextButton(onClick = { target = null }) { Text("Zavřít") } } }
+            pin?.let {
+                Card {
+                    PinBody(it)
+                    Row {
+                        TextButton(onClick = { Navigation.to(context, it.lat, it.lon, it.title); target = null }) { Text("Navigovat") }
+                        TextButton(onClick = { target = null }) { Text("Zavřít") }
+                    }
+                }
+            }
         }
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 36.dp)) {
+        if (group && Navigation.goal.value != null) NavigationPanel(Modifier.align(Alignment.BottomCenter).padding(8.dp))
+        else Column(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 36.dp)) {
             if (group && Offline.status.value.isNotEmpty()) Card(Modifier.clickable { Offline.status.value = "" }) {
                 Text(Offline.status.value, Modifier.padding(8.dp))
             }
@@ -291,6 +308,19 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
         ) else Confirm("Stáhnout mapu?", Offline.sizeText(a) + ". Aplikaci nech během stahování otevřenou.", "Stáhnout", { chosen = null }) {
             Offline.start(context, a, "Výřez ${date(System.currentTimeMillis(), "d. M. H:mm")}")
         }
+    }
+    pressed?.let { (lat, lon, name) ->
+        AlertDialog(
+            onDismissRequest = { pressed = null }, title = { Text(name.ifEmpty { "Vybrané místo" }) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { Navigation.to(context, lat, lon, name.ifEmpty { "vybrané místo" }); pressed = null },
+                        Modifier.fillMaxWidth()) { Text("Navigovat sem") }
+                    if (inGroup) OutlinedButton(onClick = { newPin = pressed; pressed = null }, Modifier.fillMaxWidth()) { Text("Připnout špendlík") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pressed = null }) { Text("Zrušit") } },
+        )
     }
     newPin?.let { NewPin(it.first, it.second, it.third) { newPin = null } }
 }
@@ -417,6 +447,8 @@ private fun SettingsTab(openMaps: () -> Unit) {
         }) { Text("Otevřít informace o aplikaci") }
         Spacer(Modifier.height(24.dp))
         Text("Mapa: © OpenStreetMap, OpenFreeMap", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { Update.check(context, true) }) { Text("Zkontrolovat aktualizace") }
+        if (Update.message.value.isNotEmpty() && !Update.show.value) Text(Update.message.value)
         val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
         Text("Verze aplikace: $version", style = MaterialTheme.typography.bodySmall)
     }

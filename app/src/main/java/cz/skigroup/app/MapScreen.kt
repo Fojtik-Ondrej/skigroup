@@ -93,13 +93,13 @@ private fun trackJson(p: List<Pt>, metric: Metric): String {
     return collection(f)
 }
 
-private fun pisteFile(c: Context) = File(c.filesDir, "pistes.geojson")
+private fun pisteFile(c: Context) = File(c.filesDir, "pistes2.geojson")
 
 /** Stáhne sjezdovky a lanovky z OpenStreetMap a uloží je pro použití bez internetu. */
 @Synchronized
 private fun downloadPistes(c: Context, b: DoubleArray) {
     val box = "${b[0]},${b[1]},${b[2]},${b[3]}"
-    val query = "[out:json][timeout:60];(way[\"piste:type\"=\"downhill\"]($box);way[\"aerialway\"]($box););out tags geom;"
+    val query = "[out:json][timeout:60];(way[\"piste:type\"~\"^(downhill|connection)$\"]($box);way[\"aerialway\"]($box););out tags geom;"
     fun fetch(server: String): JSONArray {
         val con = URL(server).openConnection() as HttpURLConnection
         con.requestMethod = "POST"
@@ -135,7 +135,13 @@ private fun downloadPistes(c: Context, b: DoubleArray) {
         val coords = JSONArray()
         for (j in 0 until g.length()) g.getJSONObject(j).let { coords.put(JSONArray().put(it.getDouble("lon")).put(it.getDouble("lat"))) }
         f.put(JSONObject().put("type", "Feature").put("properties", JSONObject().put("color", color)
-                .put("lift", tags.has("aerialway")).put("name", tags.optString("name", tags.optString("piste:ref"))))
+                .put("lift", tags.has("aerialway")).put("name", tags.optString("name", tags.optString("piste:ref")))
+                .put("title", tags.optString("name", tags.optString("piste:name")))
+                .put("ref", tags.optString("piste:ref", tags.optString("ref")))
+                .put("type", tags.optString("aerialway", tags.optString("piste:type")))
+                .put("diff", tags.optString("piste:difficulty"))
+                .put("area", tags.optString("area") == "yes")
+                .put("oneway", tags.optString("oneway") == "yes"))
             .put("geometry", JSONObject().put("type", "LineString").put("coordinates", coords)))
     }
     pisteFile(c).takeIf { it.exists() }?.let {
@@ -146,9 +152,26 @@ private fun downloadPistes(c: Context, b: DoubleArray) {
     pisteFile(c).writeText(collection(f))
 }
 
+/** Sjezdovky a lanovky z telefonu ve tvaru pro hledání trasy. */
+fun loadWays(c: Context, area: DoubleArray): List<Way> {
+    val f = pisteFile(c)
+    if (!f.exists()) return emptyList()
+    val features = JSONObject(f.readText()).getJSONArray("features")
+    return (0 until features.length()).mapNotNull { i ->
+        val e = features.getJSONObject(i)
+        val t = e.getJSONObject("properties")
+        if (t.optBoolean("area")) return@mapNotNull null
+        val c2 = e.getJSONObject("geometry").getJSONArray("coordinates")
+        val points = (0 until c2.length()).map { j -> c2.getJSONArray(j).let { Pos(it.getDouble(1), it.getDouble(0)) } }
+        if (points.none { it.lat in area[0]..area[2] && it.lon in area[1]..area[3] }) return@mapNotNull null
+        Way(i, points, t.optBoolean("lift"), t.optString("type"), t.optString("diff"), t.optString("title"),
+            t.optString("ref"), t.optBoolean("oneway"))
+    }
+}
+
 /** Velké oblasti se stahují po menších kusech; co už v telefonu je, se přeskočí. Vrací počet nepovedených kusů. */
-private fun downloadPisteArea(c: Context, a: DoubleArray, progress: (Int, Int) -> Unit): Int {
-    val prefs = c.getSharedPreferences("pistes", Context.MODE_PRIVATE)
+fun downloadPisteArea(c: Context, a: DoubleArray, progress: (Int, Int) -> Unit): Int {
+    val prefs = c.getSharedPreferences("pistes2", Context.MODE_PRIVATE)
     val blocks = (floor(a[0] / 0.1).toInt()..floor(a[2] / 0.1).toInt()).chunked(2).flatMap { ys ->
         (floor(a[1] / 0.15).toInt()..floor(a[3] / 0.15).toInt()).chunked(2).map { xs -> ys to xs }
     }
@@ -215,7 +238,7 @@ private val pisteBusy = java.util.Collections.synchronizedSet(HashSet<String>())
 /** Při prohlížení mapy stáhne sjezdovky a lanovky pro viditelné čtverce a nechá si je v telefonu. */
 private fun loadVisiblePistes(c: Context, south: Double, west: Double, north: Double, east: Double) {
     val app = c.applicationContext
-    val prefs = app.getSharedPreferences("pistes", Context.MODE_PRIVATE)
+    val prefs = app.getSharedPreferences("pistes2", Context.MODE_PRIVATE)
     val main = Handler(Looper.getMainLooper())
     val ys = floor(south / 0.1).toInt()..floor(north / 0.1).toInt()
     val xs = floor(west / 0.15).toInt()..floor(east / 0.15).toInt()
@@ -247,6 +270,7 @@ fun TrackMap(
     onPick: (Pt?) -> Unit = {}, onMarker: (String) -> Unit = {},
     onLongPress: (Double, Double, String) -> Unit = { _, _, _ -> },
     selecting: Boolean = false, onSelected: (DoubleArray) -> Unit = {},
+    route: List<Leg> = emptyList(), onTap: ((Double, Double) -> Unit)? = null,
     metric: Metric = Metric.SPEED, fit: Boolean = false, center: Pair<Double, Double>? = null,
 ) {
     val context = LocalContext.current
@@ -256,6 +280,7 @@ fun TrackMap(
     var centered by remember { mutableStateOf(false) }
     val current by rememberUpdatedState(points)
     val pick by rememberUpdatedState(onPick)
+    val tapped by rememberUpdatedState(onTap)
     val marker by rememberUpdatedState(onMarker)
     val longPress by rememberUpdatedState(onLongPress)
     val view = remember {
@@ -285,7 +310,9 @@ fun TrackMap(
             m.addOnMapClickListener { at ->
                 val hit = m.queryRenderedFeatures(m.projection.toScreenLocation(at), "markers")
                     .firstOrNull()?.getStringProperty("id")
-                if (hit != null) marker(hit) else {
+                val own = tapped
+                if (own != null) own(at.latitude, at.longitude)
+                else if (hit != null) marker(hit) else {
                     val tap = Pt(0, at.latitude, at.longitude, 0.0, 0.0, 0.0)
                     val near = current.minByOrNull { Analyzer.distance(it, tap) }
                     pick(near?.takeIf { Analyzer.distance(it, tap) < 60 })
@@ -323,6 +350,7 @@ fun TrackMap(
                     symbolPlacement(Property.SYMBOL_PLACEMENT_LINE), textField(Expression.get("name")),
                     textFont(arrayOf("Noto Sans Regular")), textSize(11f), textHaloColor("#FFFFFF"), textHaloWidth(1.5f))
                     .also { it.minZoom = 13.5f })
+                layer("route", 8f, 0.85f)
                 layer("track", 5f, 1f)
                 layer("guide", 2f, 1f)
                 s.addSource(GeoJsonSource("markers"))
@@ -366,6 +394,14 @@ fun TrackMap(
             moved = true
             centered = true
         }
+    }
+    LaunchedEffect(style, route) {
+        val f = JSONArray()
+        route.forEach { leg ->
+            val color = if (leg.way == null) "#6B7280" else if (leg.way.lift) "#7E22CE" else "#FF2D95"
+            f.put(path(leg.points.map { Pt(0, it.lat, it.lon, 0.0, 0.0, 0.0) }, color))
+        }
+        (style?.getSource("route") as? GeoJsonSource)?.setGeoJson(collection(f))
     }
     LaunchedEffect(style, Offline.version.value) {
         val f = pisteFile(context)
