@@ -422,6 +422,18 @@ private fun SettingsTab(openMaps: () -> Unit) {
         }
         Text("Změna se projeví od dalšího spuštění lyžování.", style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(24.dp))
+        Text("Odhad času v navigaci", fontWeight = FontWeight.Bold)
+        var speed by remember { mutableStateOf(Navigation.setting(context).toFloat()) }
+        var useMine by remember { mutableStateOf(Navigation.useMine(context)) }
+        val average = remember { Navigation.myAverage(context) }
+        Option("Počítat s mou průměrnou rychlostí", useMine) { useMine = it; Navigation.setUseMine(context, it) }
+        Text(if (average == null) "Zatím nemám žádné uložené jízdy, použije se rychlost níže." else "Tvůj průměr při sjezdu: $average km/h",
+            style = MaterialTheme.typography.bodySmall)
+        if (!useMine || average == null) {
+            Text("Rychlost sjezdu: ${speed.toInt()} km/h")
+            Slider(speed, { speed = it }, valueRange = 8f..50f, onValueChangeFinished = { Navigation.setSpeed(context, speed.toInt()) })
+        }
+        Spacer(Modifier.height(24.dp))
         Text("Mapa bez internetu", fontWeight = FontWeight.Bold)
         Button(onClick = openMaps) { Text("Stahování a správa map") }
         Spacer(Modifier.height(24.dp))

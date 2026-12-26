@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 
+private class Result(val count: Int, val status: Status?, val route: List<Leg>?, val warning: String, val why: String, val speed: Double)
+
 object Navigation {
     val goal = mutableStateOf<Pos?>(null)
     val goalName = mutableStateOf("")
@@ -28,6 +30,9 @@ object Navigation {
     val legs = mutableStateOf<List<Leg>>(emptyList())
     val message = mutableStateOf("")
     val status = mutableStateOf<Status?>(null)
+    /** Upozornění, když trasa vede přes hlášeně zavřené úseky. */
+    val warning = mutableStateOf("")
+    val speed = mutableStateOf(20 / 3.6)
     /** Sjezdovky a vleky, které uživatel sám označil jako zavřené. */
     private val excluded = mutableSetOf<String>()
     private var run = 0
@@ -36,6 +41,19 @@ object Navigation {
     fun options(c: Context) = prefs(c).let {
         RouteOptions(it.getBoolean("blue", true), it.getBoolean("red", true), it.getBoolean("black", false),
             it.getBoolean("unknown", false), it.getBoolean("drag", true))
+    }
+
+    fun setting(c: Context) = prefs(c).getInt("speed", 20)
+    fun useMine(c: Context) = prefs(c).getBoolean("useMine", false)
+    fun setSpeed(c: Context, kmh: Int) = prefs(c).edit().putInt("speed", kmh).apply()
+    fun setUseMine(c: Context, on: Boolean) = prefs(c).edit().putBoolean("useMine", on).apply()
+
+    /** Průměrná rychlost sjezdu ze všech uložených dnů v km/h; null, když ještě žádné jízdy nejsou. */
+    fun myAverage(c: Context): Int? {
+        var meters = 0.0
+        var ms = 0L
+        Store.ids(c).forEach { val s = Analyzer.stats(Store.load(c, it)); meters += s.skiM; ms += s.skiMs }
+        return if (ms < 60_000) null else (meters / (ms / 1000.0) * 3.6).toInt().coerceIn(8, 60)
     }
     fun set(c: Context, key: String, value: Boolean) { prefs(c).edit().putBoolean(key, value).apply(); compute(c) }
 
@@ -81,6 +99,7 @@ object Navigation {
         val skip = excluded.toSet()
         val main = Handler(Looper.getMainLooper())
         legs.value = emptyList()
+        warning.value = ""
         message.value = "Hledám trasu…"
         if (from.to(to) > 25_000) { message.value = "Cíl je moc daleko, navigace funguje v rámci jednoho střediska."; return }
         Thread {
@@ -90,20 +109,47 @@ object Navigation {
                 downloadPisteArea(app, area) { _, _ -> }
                 val ways = loadWays(app, area)
                 val status = loadStatus(app, to)
-                val usable = ways.filter { w ->
-                    w.name.ifEmpty { w.ref }.ifEmpty { "#${w.id}" } !in skip && (status == null || !isClosed(w, status))
+                val kmh = (if (useMine(app)) myAverage(app) else null) ?: setting(app)
+                val chosen = options.copy(speed = kmh / 3.6)
+                val mineOk = ways.filter { w -> w.name.ifEmpty { w.ref }.ifEmpty { "#${w.id}" } !in skip }
+                val open = mineOk.filter { status == null || !isClosed(it, status) }
+                var route = findRoute(open, from, to, chosen)
+                var warn = ""
+                var why = ""
+                if (route == null && status != null) {
+                    route = findRoute(mineOk, from, to, chosen)
+                    if (route != null) {
+                        val shut = route.mapNotNull { it.way }.filter { isClosed(it, status) }
+                            .map { it.ref.ifEmpty { it.name } }.distinct()
+                        warn = "⚠ Jiná cesta není. Tato vede přes úseky hlášené jako zavřené: ${shut.joinToString()}. Ověř na místě."
+                    }
                 }
-                Triple(ways.size, status, findRoute(usable, from, to, options))
+                if (route == null) {
+                    val all = chosen.copy(blue = true, red = true, black = true, unknown = true, drag = true)
+                    val any = findRoute(mineOk, from, to, all)
+                    if (any != null) {
+                        val need = any.mapNotNull { it.way }.filter { !allowed(it, chosen) }.map {
+                            when { it.lift -> "vleky kotva/poma"; it.diff in listOf("novice", "easy") -> "modré"
+                                it.diff == "intermediate" -> "červené"; it.diff in listOf("advanced", "expert", "freeride") -> "černé"
+                                else -> "neznámé" }
+                        }.distinct()
+                        why = "Cesta vede jen přes: ${need.joinToString()}. Povol je nahoře, pokud je zvládneš."
+                    }
+                }
+                Result(ways.size, status, route, warn, why, chosen.speed)
             }
             main.post {
                 if (mine != run) return@post
-                val (count, found, route) = result.getOrElse { message.value = "Trasu se nepodařilo spočítat."; return@post }
-                status.value = found
-                legs.value = route.orEmpty()
+                val r = result.getOrElse { message.value = "Trasu se nepodařilo spočítat."; return@post }
+                status.value = r.status
+                warning.value = r.warning
+                speed.value = r.speed
+                legs.value = r.route.orEmpty()
                 message.value = when {
-                    route != null -> ""
-                    count == 0 -> "Pro tuto oblast nemám sjezdovky ani lanovky. Připoj se k internetu nebo stáhni areál."
-                    else -> "Trasu se nepodařilo najít. Zkus povolit další obtížnost nebo vleky."
+                    r.route != null -> ""
+                    r.count == 0 -> "Pro tuto oblast nemám sjezdovky ani lanovky. Připoj se k internetu nebo stáhni areál."
+                    r.why.isNotEmpty() -> r.why
+                    else -> "Trasu se nepodařilo najít. V mapových datech nejspíš chybí spojení, zkus jiný cíl nebo start."
                 }
             }
         }.start()
@@ -134,6 +180,8 @@ fun stepText(leg: Leg): String {
 
 private fun meters(m: Double) = if (m < 1000) "${(m / 10).toInt() * 10} m" else km(m)
 
+private fun minutes(s: Double) = if (s < 50) "pod 1 min" else "${Math.round(s / 60)} min"
+
 @Composable
 fun NavigationPanel(modifier: Modifier = Modifier) {
     val c = LocalContext.current
@@ -158,12 +206,21 @@ fun NavigationPanel(modifier: Modifier = Modifier) {
                 TextButton(onClick = { Navigation.chooseStart() }) { Text("Vybrat start") }
             }
             if (Navigation.message.value.isNotEmpty()) Text(Navigation.message.value)
-            val legs = Navigation.legs.value.filter { it.way != null || it.meters > 30 }
+            val speed = Navigation.speed.value
+            val all = Navigation.legs.value
+            val legs = all.filter { it.way?.lift == true || it.meters > 30 }
+            if (all.isNotEmpty()) {
+                val total = all.sumOf { seconds(it.way, it.meters, speed) }
+                Text("Asi ${minutes(total)} (sjezd ${(speed * 3.6).toInt()} km/h, 3 min čekání na lanovku)",
+                    fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (Navigation.warning.value.isNotEmpty())
+                Text(Navigation.warning.value, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             LazyColumn(Modifier.heightIn(max = 190.dp)) {
                 itemsIndexed(legs) { i, leg ->
                     Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${i + 1}. ", fontWeight = FontWeight.Black)
-                        Text("${stepText(leg)} (${meters(leg.meters)})", Modifier.weight(1f))
+                        Text("${stepText(leg)} (${meters(leg.meters)}, ${minutes(seconds(leg.way, leg.meters, speed))})", Modifier.weight(1f))
                         leg.way?.let { w -> Text("zavřeno?", Modifier.clickable { Navigation.exclude(c, w) }.padding(6.dp),
                             color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium) }
                     }
