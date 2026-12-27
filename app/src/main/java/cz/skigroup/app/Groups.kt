@@ -1,5 +1,6 @@
 package cz.skigroup.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,12 +33,14 @@ fun Dot(color: Color = Color(0xFFE5233D), size: Int = 10) {
 
 /** Rozbalovací přepínač skupin. */
 @Composable
-fun GroupSwitcher(modifier: Modifier = Modifier, addGroup: () -> Unit) {
+fun GroupSwitcher(modifier: Modifier = Modifier, onHeader: Boolean = false, addGroup: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val code = Group.code.value
     Box(modifier) {
         Surface(Modifier.fillMaxWidth().height(56.dp).clickable { if (code.isEmpty()) addGroup() else menu = true },
-            shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 2.dp) {
+            shape = RoundedCornerShape(18.dp), color = if (onHeader) Color(0x66062344) else MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = if (onHeader) Color.White else MaterialTheme.colorScheme.onSurface,
+            border = if (onHeader) BorderStroke(1.dp, Color(0x55FFFFFF)) else null, shadowElevation = if (onHeader) 0.dp else 2.dp) {
             Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (code.isNotEmpty()) { Dot(Color(Group.color(code)), 14); Spacer(Modifier.width(8.dp)) }
                 Text(if (code.isEmpty()) "Přidat skupinu" else Group.active.title, Modifier.weight(1f),

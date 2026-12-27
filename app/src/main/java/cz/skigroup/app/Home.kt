@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,9 +21,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Úvodní obrázek s horami, kreslený přímo v aplikaci. */
+val HERO_HEIGHT = 310.dp
+
+/** Záhlaví úvodní stránky s horami, kreslené přímo v aplikaci; nahoře přepínač party a SOS. */
 @Composable
-fun Hero(recording: Boolean) {
+fun Hero(recording: Boolean, top: @Composable RowScope.() -> Unit) {
     val context = LocalContext.current
     val month by produceState<Double?>(null, recording) {
         value = withContext(Dispatchers.IO) {
@@ -29,29 +33,32 @@ fun Hero(recording: Boolean) {
             Store.ids(context).filter { it >= since }.sumOf { Analyzer.stats(Store.load(context, it)).skiM }
         }
     }
-    Box(Modifier.fillMaxWidth().height(230.dp).clip(MaterialTheme.shapes.large)
-        .background(Brush.verticalGradient(listOf(Color(0xFF062344), Color(0xFF0B5CAD), Color(0xFF6DB6F2))))) {
-        Canvas(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxWidth().height(HERO_HEIGHT).clip(RoundedCornerShape(bottomStart = 30.dp, bottomEnd = 30.dp))
+        .background(Brush.verticalGradient(0f to Color(0xFF062344), 0.65f to Color(0xFF0B5CAD), 1f to Color(0xFF6DB6F2)))) {
+        Canvas(Modifier.fillMaxWidth().height(110.dp).align(Alignment.BottomCenter)) {
             val w = size.width
             val h = size.height
-            fun y(v: Float) = (0.3f + 0.7f * v) * h
             fun shape(color: Color, vararg p: Pair<Float, Float>) {
                 val path = Path()
-                path.moveTo(p[0].first * w, y(p[0].second))
-                p.drop(1).forEach { path.lineTo(it.first * w, y(it.second)) }
+                path.moveTo(0f, h)
+                p.forEach { path.lineTo(it.first * w, it.second * h) }
+                path.lineTo(w, h)
                 path.close()
                 drawPath(path, color)
             }
-            drawCircle(Color(0xFFFFB26B), h * 0.11f, Offset(w * 0.84f, h * 0.24f))
-            shape(Color(0xFF8DC4F0), 0f to 1f, 0f to 0.72f, 0.22f to 0.45f, 0.42f to 0.75f, 0.68f to 0.38f, 1f to 0.7f, 1f to 1f)
-            shape(Color(0xFFDDEEFC), 0f to 1f, 0f to 0.9f, 0.3f to 0.62f, 0.55f to 0.92f, 0.8f to 0.66f, 1f to 0.84f, 1f to 1f)
-            shape(Color.White, 0f to 1f, 0.2f to 0.9f, 0.5f to 0.98f, 0.75f to 0.88f, 1f to 0.96f, 1f to 1f)
+            drawCircle(Color(0xFFFFB26B), h * 0.155f, Offset(w * 0.855f, h * 0.2f))
+            shape(Color(0xFF8DC4F0), 0f to 0.56f, 0.21f to 0.16f, 0.41f to 0.65f, 0.68f to 0.05f, 1f to 0.58f)
+            shape(Color(0xFFDDEEFC), 0f to 0.8f, 0.3f to 0.4f, 0.55f to 0.85f, 0.8f to 0.45f, 1f to 0.75f)
+            shape(Color.White, 0f to 0.91f, 0.22f to 0.76f, 0.5f to 0.93f, 0.75f to 0.75f, 1f to 0.89f)
         }
-        Column(Modifier.padding(22.dp)) {
-            Text("Skigroup", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color.White)
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), content = top)
+            Text("Skigroup", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Black, color = Color.White)
             Text(if (recording) "● Lyžování se zaznamenává" else date(System.currentTimeMillis(), "EEEE d. MMMM"), color = Color(0xFFE5F1FF))
-            month?.let {
-                Row(Modifier.padding(top = 10.dp)) {
+            if (recording) Text("od ${date(Store.activeId(context), "H:mm")}", Modifier.padding(top = 8.dp), color = Color(0xFFE5F1FF))
+            else month?.let {
+                Row(Modifier.padding(top = 8.dp)) {
                     Text(km(it), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Black, color = Color.White)
                     Text("  na lyžích za 30 dní", Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
@@ -81,35 +88,40 @@ fun HomeCards(openDay: (Long) -> Unit, openGroup: () -> Unit) {
             Store.ids(context).firstOrNull()?.let { it to Analyzer.stats(Store.load(context, it)) }
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        WeatherCard()
+    Column {
+        Box(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)) { WeatherCard() }
         last?.let { (id, s) ->
-            ElevatedCard(Modifier.fillMaxWidth().clickable { openDay(id) }, shape = MaterialTheme.shapes.large) {
-                Column(Modifier.padding(18.dp)) {
-                    Row {
-                        Column(Modifier.weight(1f)) {
-                            Text("Poslední lyžování", fontWeight = FontWeight.Bold)
-                            Text(date(id, "EEEE d. M."), style = MaterialTheme.typography.bodySmall)
-                        }
-                        Text("Podrobnosti ›", color = MaterialTheme.colorScheme.secondary)
+            SectionCard(modifier = Modifier.clickable { openDay(id) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Poslední lyžování", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary)
+                        Text(date(id, "EEEE d. M."), style = MaterialTheme.typography.bodySmall)
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth()) {
-                        Value("${s.runs}", "sjezdů", Modifier.weight(1f))
-                        Value(km(s.skiM), "nalyžováno", Modifier.weight(1.3f))
-                        Value("${num(s.maxKmh)}", "max km/h", Modifier.weight(1f))
-                    }
+                    Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Value("${s.runs}", "sjezdů", Modifier.weight(1f))
+                    Value(km(s.skiM), "nalyžováno", Modifier.weight(1.3f))
+                    Value(num(s.maxKmh), "max km/h", Modifier.weight(1f))
                 }
             }
         }
-        ElevatedCard(Modifier.fillMaxWidth().clickable(onClick = openGroup), shape = MaterialTheme.shapes.large) {
-            Column(Modifier.padding(18.dp)) {
-                Text(if (Group.code.value.isEmpty()) "Moje parta" else Group.active.title, fontWeight = FontWeight.Bold)
-                Text(
-                    if (Group.code.value.isEmpty()) "Založ skupinu nebo se přidej kódem ›"
-                    else "${members(Group.members.value.size)}  •  polohu sdílí: ${Group.members.value.count { it.lat != null }} ›",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+        SectionCard(if (Group.code.value.isEmpty()) "Moje parta" else Group.active.title, Modifier.clickable(onClick = openGroup)) {
+            if (Group.code.value.isEmpty()) Text("Založ skupinu nebo se přidej kódem ›")
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                val people = Group.members.value
+                Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                    people.take(6).forEach { m ->
+                        Box(Modifier.size(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer).padding(2.dp)
+                            .clip(CircleShape).background(Color(GROUP_COLORS[(m.uid.hashCode() and Int.MAX_VALUE) % GROUP_COLORS.size])),
+                            Alignment.Center) { Text(m.name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Black) }
+                    }
+                }
+                Text("polohu sdílí ${people.count { it.lat != null }} ze ${people.size}", Modifier.padding(start = 10.dp).weight(1f),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

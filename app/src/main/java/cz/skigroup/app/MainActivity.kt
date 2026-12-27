@@ -172,57 +172,80 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasLocation(context)) withGps { gpsOff = false; service(context, RecorderService.START) } else denied = true
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        var adding by remember { mutableStateOf(false) }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GroupSwitcher(Modifier.weight(1f)) { adding = true }
-            if (Group.code.value.isNotEmpty()) HoldSos(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+    var adding by remember { mutableStateOf(false) }
+    var allStats by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        val paused = if (recording) Live.pausedAt.value else 0L
+        val time = now()
+        // Hlavní tlačítka přesahují spodní okraj záhlaví.
+        Box {
+            Hero(recording) {
+                GroupSwitcher(Modifier.weight(1f).height(48.dp), onHeader = true) { adding = true }
+                if (Group.code.value.isNotEmpty()) HoldSos(Modifier.width(150.dp).height(48.dp))
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = HERO_HEIGHT - 36.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val big = Modifier.weight(1f).height(84.dp)
+                val raised = ButtonDefaults.buttonElevation(defaultElevation = 8.dp)
+                if (recording) {
+                    Button(onClick = { service(context, if (paused != 0L) RecorderService.RESUME else RecorderService.PAUSE) },
+                        modifier = big, shape = MaterialTheme.shapes.large, elevation = raised,
+                        colors = if (paused != 0L) ButtonDefaults.buttonColors()
+                        else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                    ) { Text(if (paused != 0L) "Pokračovat" else "Pozastavit", fontSize = 20.sp, fontWeight = FontWeight.Black) }
+                    Button(onClick = { confirm = true }, modifier = big, shape = MaterialTheme.shapes.large, elevation = raised,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
+                    ) { Text("Ukončit", fontSize = 20.sp, fontWeight = FontWeight.Black) }
+                } else Button(
+                    onClick = {
+                        ask.launch(
+                            if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS)
+                            else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    },
+                    modifier = big, shape = MaterialTheme.shapes.large, elevation = raised,
+                ) { Text("Začít lyžovat", fontSize = 24.sp, fontWeight = FontWeight.Black) }
+            }
         }
         if (adding) AddGroupDialog { adding = false }
-        Spacer(Modifier.height(14.dp))
-        SosBanner(Modifier.padding(bottom = 14.dp))
-        Hero(recording)
-        Spacer(Modifier.height(14.dp))
-        val paused = if (recording) Live.pausedAt.value else 0L
-        if (recording) {
+        Column(Modifier.padding(horizontal = 14.dp)) {
+            val error = MaterialTheme.colorScheme.error
             if (paused != 0L) Text("Pozastaveno od ${date(paused, "H:mm")}. Nic se nezaznamenává.",
-                Modifier.padding(bottom = 8.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { service(context, if (paused != 0L) RecorderService.RESUME else RecorderService.PAUSE) },
-                    modifier = Modifier.weight(1f).height(84.dp), shape = MaterialTheme.shapes.large,
-                    colors = if (paused != 0L) ButtonDefaults.buttonColors()
-                    else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
-                ) { Text(if (paused != 0L) "Pokračovat" else "Pozastavit", fontSize = 20.sp) }
-                Button(onClick = { confirm = true }, modifier = Modifier.weight(1f).height(84.dp), shape = MaterialTheme.shapes.large,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) { Text("Ukončit", fontSize = 20.sp) }
-            }
-        } else Button(
-            onClick = {
-                ask.launch(
-                    if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS)
-                    else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-            },
-            modifier = Modifier.fillMaxWidth().height(84.dp), shape = MaterialTheme.shapes.large,
-        ) { Text("Začít lyžovat", fontSize = 24.sp) }
-        if (denied && !recording) Text("Bez povolení přesné polohy nelze lyžování zaznamenat. Povol ho v nastavení telefonu.",
-            color = MaterialTheme.colorScheme.error)
-        if (gpsOff && !recording) Text("Lyžování se nespustilo, protože je vypnutá poloha (GPS).", color = MaterialTheme.colorScheme.error)
-        val time = now()
-        if (recording && paused == 0L && remember(time) { !gpsOn(context) }) Text("Poloha (GPS) je vypnutá, záznam se teď neukládá!",
-            color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        if (Group.sosAt.value == 0L) RescueButton(Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
+                Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+            if (denied && !recording) Text("Bez povolení přesné polohy nelze lyžování zaznamenat. Povol ho v nastavení telefonu.",
+                Modifier.padding(top = 10.dp), color = error)
+            if (gpsOff && !recording) Text("Lyžování se nespustilo, protože je vypnutá poloha (GPS).", Modifier.padding(top = 10.dp), color = error)
+            if (recording && paused == 0L && remember(time) { !gpsOn(context) }) Text("Poloha (GPS) je vypnutá, záznam se teď neukládá!",
+                Modifier.padding(top = 10.dp), color = error, fontWeight = FontWeight.Bold)
+            SosBanner(Modifier.padding(top = 10.dp))
+            if (Group.sosAt.value == 0L) RescueButton(Modifier.fillMaxWidth().padding(top = 10.dp))
+        }
         if (recording) {
-            val last = Live.last.value.takeIf { paused == 0L }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Stat("Rychlost teď", last?.let { "${num(it.speed * 3.6)} km/h" } ?: if (paused != 0L) "pauza" else "čekám na GPS", Modifier.weight(1f))
-                Stat("Výška", last?.let { "${num(it.alt)} m" } ?: "…", Modifier.weight(1f))
+            val stats = Live.stats.value
+            SectionCard("Dnešní lyžování") {
+                Row {
+                    Number("${stats.runs}", "sjezdů", Modifier.weight(1f))
+                    Number(km(stats.skiM), "nalyžováno", Modifier.weight(1f))
+                }
+                Row {
+                    Number("${num(stats.dropM)} m", "převýšení", Modifier.weight(1f))
+                    Number(duration((time - Store.activeId(context)).coerceAtLeast(0)), "od startu", Modifier.weight(1f))
+                }
             }
-            Spacer(Modifier.height(8.dp))
-            StatGrid(Live.stats.value)
+            SectionCard {
+                SettingRow("Všechny statistiky", "rychlost, výška, lanovky, časy", { allStats = !allStats }) {
+                    Text(if (allStats) "▴" else "▾")
+                }
+            }
+            if (allStats) Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)) {
+                val last = Live.last.value.takeIf { paused == 0L }
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Stat("Rychlost teď", last?.let { "${num(it.speed * 3.6)} km/h" } ?: if (paused != 0L) "pauza" else "čekám na GPS", Modifier.weight(1f))
+                    Stat("Výška", last?.let { "${num(it.alt)} m" } ?: "…", Modifier.weight(1f))
+                }
+                StatGrid(stats)
+            }
+            Box(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)) { WeatherCard() }
         } else HomeCards(openDay, openGroup)
     }
     if (confirm) {
