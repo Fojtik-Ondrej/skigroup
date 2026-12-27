@@ -28,6 +28,7 @@ data class Stats(
     val dropM: Double = 0.0, val maxKmh: Double = 0.0, val avgSkiKmh: Double = 0.0,
     val skiMs: Long = 0, val liftMs: Long = 0, val durationMs: Long = 0,
     val maxAlt: Double = 0.0, val minAlt: Double = 0.0,
+    val longestRunM: Double = 0.0,
 )
 
 object Analyzer {

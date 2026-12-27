@@ -1,11 +1,21 @@
 package cz.skigroup.app
 
+import android.app.Activity
+import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 
 private val light = lightColorScheme(
     primary = Color(0xFF0B5CAD), onPrimary = Color.White,
@@ -26,9 +36,34 @@ private val dark = darkColorScheme(
     surfaceContainerHigh = Color(0xFF1B283A), surfaceContainerHighest = Color(0xFF1F2D41), outlineVariant = Color(0xFF2A3A52),
 )
 
+/** Vzhled: 0 podle telefonu, 1 světlý, 2 tmavý. */
+object Look {
+    private var state: MutableIntState? = null
+    private fun prefs(c: Context) = c.getSharedPreferences("look", Context.MODE_PRIVATE)
+    fun mode(c: Context) = (state ?: mutableIntStateOf(prefs(c).getInt("mode", 0)).also { state = it }).intValue
+    fun set(c: Context, mode: Int) {
+        mode(c)
+        state!!.intValue = mode
+        prefs(c).edit().putInt("mode", mode).apply()
+    }
+}
+
 @Composable
-fun SkiTheme(content: @Composable () -> Unit) = MaterialTheme(
-    colorScheme = if (isSystemInDarkTheme()) dark else light,
-    shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp)),
-    content = content,
-)
+fun SkiTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val isDark = when (Look.mode(context)) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+    val view = LocalView.current
+    // Ikony v horní a dolní liště musí být vidět i při ručně zvoleném vzhledu.
+    SideEffect {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !isDark
+                isAppearanceLightNavigationBars = !isDark
+            }
+        }
+    }
+    MaterialTheme(
+        colorScheme = if (isDark) dark else light,
+        shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp)),
+    ) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, content = content) }
+}

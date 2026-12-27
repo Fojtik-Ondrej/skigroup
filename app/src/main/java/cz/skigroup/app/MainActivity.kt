@@ -227,14 +227,20 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
     }
     if (confirm) {
         val short = System.currentTimeMillis() - Store.activeId(context) < 120_000
+        val empty = Live.stats.value.skiM < 100
+        val offer = short || empty
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Ukončit lyžování?") },
-            text = { Text(if (short) "Záznam je kratší než 2 minuty. Chceš ho uložit, nebo zahodit?" else "Den se uloží do záložky Dny.") },
+            text = { Text(when {
+                short -> "Záznam je kratší než 2 minuty. Chceš ho uložit, nebo zahodit?"
+                empty -> "V záznamu není žádný sjezd. Chceš ho uložit, nebo zahodit?"
+                else -> "Den se uloží do záložky Dny."
+            }) },
             confirmButton = {
                 Row {
-                    if (short) TextButton(onClick = { confirm = false; service(context, RecorderService.DISCARD) }) { Text("Zahodit") }
-                    TextButton(onClick = { confirm = false; service(context, RecorderService.STOP) }) { Text(if (short) "Uložit" else "Ukončit") }
+                    if (offer) TextButton(onClick = { confirm = false; service(context, RecorderService.DISCARD) }) { Text("Zahodit") }
+                    TextButton(onClick = { confirm = false; service(context, RecorderService.STOP) }) { Text(if (offer) "Uložit" else "Ukončit") }
                 }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Lyžovat dál") } },
@@ -448,6 +454,13 @@ private fun SettingsTab(openMaps: () -> Unit) {
     val context = LocalContext.current
     var mode by remember { mutableStateOf(Store.mode(context)) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Vzhled aplikace", fontWeight = FontWeight.Bold)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Podle telefonu", "Světlý", "Tmavý").forEachIndexed { i, label ->
+                FilterChip(Look.mode(context) == i, { Look.set(context, i) }, { Text(label) })
+            }
+        }
+        Spacer(Modifier.height(24.dp))
         Text("Jak často zjišťovat polohu", fontWeight = FontWeight.Bold)
         GpsMode.entries.forEach { m ->
             Row(Modifier.fillMaxWidth().clickable { mode = m; Store.setMode(context, m) }, verticalAlignment = Alignment.CenterVertically) {
