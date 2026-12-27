@@ -98,22 +98,37 @@ private fun Records(all: List<Day>, open: (Long) -> Unit) {
     }
 }
 
-/** Souhrn všech záznamů ve složce na jedné kartě. */
+private fun hours(ms: Long) = "${ms / 3_600_000} h ${ms / 60_000 % 60} min"
+
 @Composable
-private fun Summary(days: List<Day>) {
+private fun Big(label: String, value: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = Color(0xFFBBD6F5))
+        Text(value, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color.White, maxLines = 1)
+    }
+}
+
+/** Záhlaví přes celou šířku se souhrnem všech záznamů ve složce. */
+@Composable
+private fun Summary(title: String, back: (() -> Unit)?, days: List<Day>) {
     val skiM = days.sumOf { it.stats.skiM }
     val skiMs = days.sumOf { it.stats.skiMs }
-    val time = days.sumOf { it.stats.durationMs }
     val average = if (skiMs > 0) num(skiM / (skiMs / 1000.0) * 3.6) else "–"
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-        .background(Brush.linearGradient(listOf(Color(0xFF062344), Color(0xFF0B5CAD)))).padding(20.dp)) {
-        Text("Nalyžováno", style = MaterialTheme.typography.labelLarge, color = Color(0xFFBBD6F5))
-        Text(km(skiM), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black, color = Color.White)
-        HorizontalDivider(Modifier.padding(vertical = 14.dp), color = Color(0x33FFFFFF))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+        .background(Brush.verticalGradient(listOf(Color(0xFF062344), Color(0xFF0B5CAD))))
+        .padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 20.dp)) {
+        if (back != null) Text("‹ Zpět", Modifier.clickable(onClick = back).padding(vertical = 6.dp), color = Color(0xFFBBD6F5))
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+        Spacer(Modifier.height(18.dp))
+        Row {
+            Big("Nalyžováno", km(skiM), Modifier.weight(1f))
+            Big("Celkový čas", hours(days.sumOf { it.stats.durationMs }), Modifier.weight(1f))
+        }
+        HorizontalDivider(Modifier.padding(vertical = 16.dp), color = Color(0x40FFFFFF))
         Row(Modifier.fillMaxWidth()) {
             Value(num(days.maxOfOrNull { it.stats.maxKmh } ?: 0.0), "max km/h", Modifier.weight(1f))
             Value(average, "průměr km/h", Modifier.weight(1f))
-            Value("${time / 3_600_000} h ${time / 60_000 % 60} min", "celkový čas", Modifier.weight(1.4f))
+            Value(hours(skiMs), "čas sjezdů", Modifier.weight(1.3f))
         }
     }
 }
@@ -151,17 +166,19 @@ fun Days(folder: String, setFolder: (String) -> Unit, open: (Long) -> Unit) {
     }
 
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp), contentPadding = PaddingValues(bottom = 96.dp),
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
-                if (folder.isEmpty()) Text("Moje lyžování", Modifier.padding(top = 8.dp, bottom = 10.dp),
-                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                else TextButton(onClick = { setFolder(folder.substringBeforeLast("/", "")) }) { Text("‹ $folder") }
-                Summary(inside)
-                if (folder.isEmpty()) Records(all, open)
+                Summary(if (folder.isEmpty()) "Moje lyžování" else "📁 ${folder.substringAfterLast("/")}",
+                    if (folder.isEmpty()) null else ({ setFolder(folder.substringBeforeLast("/", "")) }), inside)
+                if (folder.isEmpty()) Box(Modifier.padding(horizontal = 14.dp)) { Records(all, open) }
+            }
+            if (children.isNotEmpty()) item {
+                Text("Složky", Modifier.padding(start = 14.dp, top = 10.dp),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             items(children.chunked(2)) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { path ->
                         val count = all.count { it.folder == path || it.folder.startsWith("$path/") }
                         Surface(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
@@ -176,22 +193,22 @@ fun Days(folder: String, setFolder: (String) -> Unit, open: (Long) -> Unit) {
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            if (here.isEmpty() && children.isEmpty()) item { Text("Zatím tu nic není.", Modifier.padding(16.dp)) }
+            if (here.isEmpty() && children.isEmpty()) item { Text("Zatím tu nic není.", Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) }
             if (inside.isNotEmpty()) item {
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Bottom) {
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp), verticalAlignment = Alignment.Bottom) {
                     Text("Poslední záznamy", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("záznamů: ${inside.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
             }
             here.groupBy { date(it.id, "LLLL yyyy") }.forEach { (month, list) ->
                 item(key = month) {
-                    Text(month.replaceFirstChar { it.uppercase() }, Modifier.padding(top = 8.dp),
+                    Text(month.replaceFirstChar { it.uppercase() }, Modifier.padding(start = 14.dp, top = 8.dp),
                         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 items(list, key = { it.id }) { d ->
                     val marked = d.id in selected
                     fun toggle() { selected = if (marked) selected - d.id else selected + d.id }
-                    Surface(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    Surface(Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(16.dp))
                         .combinedClickable(onClick = { if (selected.isEmpty()) open(d.id) else toggle() }, onLongClick = { toggle() }),
                         color = if (marked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {

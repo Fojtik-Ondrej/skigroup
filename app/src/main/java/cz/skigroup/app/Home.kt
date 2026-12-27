@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,15 +29,16 @@ fun Hero(recording: Boolean) {
             Store.ids(context).filter { it >= since }.sumOf { Analyzer.stats(Store.load(context, it)).skiM }
         }
     }
-    Box(Modifier.fillMaxWidth().height(210.dp).clip(MaterialTheme.shapes.large)
+    Box(Modifier.fillMaxWidth().height(230.dp).clip(MaterialTheme.shapes.large)
         .background(Brush.verticalGradient(listOf(Color(0xFF062344), Color(0xFF0B5CAD), Color(0xFF6DB6F2))))) {
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            fun y(v: Float) = (0.3f + 0.7f * v) * h
             fun shape(color: Color, vararg p: Pair<Float, Float>) {
                 val path = Path()
-                path.moveTo(p[0].first * w, p[0].second * h)
-                p.drop(1).forEach { path.lineTo(it.first * w, it.second * h) }
+                path.moveTo(p[0].first * w, y(p[0].second))
+                p.drop(1).forEach { path.lineTo(it.first * w, y(it.second)) }
                 path.close()
                 drawPath(path, color)
             }
@@ -51,12 +51,11 @@ fun Hero(recording: Boolean) {
             Text("Skigroup", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color.White)
             Text(if (recording) "● Lyžování se zaznamenává" else date(System.currentTimeMillis(), "EEEE d. MMMM"), color = Color(0xFFE5F1FF))
             month?.let {
-                // Tmavý podklad, aby byl text čitelný i přes světlé hory.
-                Row(Modifier.padding(top = 10.dp).clip(CircleShape).background(Color(0xB3062344))
-                    .padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
-                    Text(km(it), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = Color.White)
-                    Text("  na lyžích za 30 dní", style = MaterialTheme.typography.labelMedium, color = Color(0xFFE5F1FF),
-                        modifier = Modifier.padding(bottom = 3.dp))
+                Row(Modifier.padding(top = 10.dp)) {
+                    Text(km(it), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Black, color = Color.White)
+                    Text("  na lyžích za 30 dní", Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFE5F1FF))
                 }
             }
         }
