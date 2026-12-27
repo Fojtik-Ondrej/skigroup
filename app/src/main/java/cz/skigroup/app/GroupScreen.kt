@@ -19,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +91,7 @@ fun GroupScreen(showOnMap: (String) -> Unit) {
         var page by Nav.page
         val code = Group.code.value
         Column(Modifier.fillMaxSize()) {
-            GroupSwitcher(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { adding = true }
+            GroupHeader { adding = true }
             TabRow(selectedTabIndex = page) {
                 val unread = listOf(false, Group.unreadChat(code) > 0, Group.unreadPins(code) > 0)
                 listOf("Lidé", "Chat", "Špendlíky").forEachIndexed { i, n ->
@@ -116,6 +118,42 @@ fun GroupScreen(showOnMap: (String) -> Unit) {
     if (adding) AddGroupDialog { adding = false }
 }
 
+/** Jeden člen skupiny: kolečko s iniciálou, stav a vzdálenost. */
+@Composable
+private fun Person(m: Member, me: Pt?, t: Long, showOnMap: (String) -> Unit) {
+    val mine = m.uid == Group.uid
+    val shares = m.lat != null && m.lon != null
+    val color = when {
+        mine -> MaterialTheme.colorScheme.primary
+        !shares -> Color(0xFF647893)
+        else -> Color(GROUP_COLORS[(m.uid.hashCode() and Int.MAX_VALUE) % GROUP_COLORS.size])
+    }
+    SectionCard(modifier = if (shares) Modifier.clickable { showOnMap(m.uid) } else Modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(color), Alignment.Center) {
+                Text(m.name.take(1).uppercase(), color = if (mine) MaterialTheme.colorScheme.onPrimary else Color.White,
+                    fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+            }
+            Column(Modifier.padding(horizontal = 12.dp).weight(1f)) {
+                Text(m.name + if (mine) " (já)" else "", fontWeight = FontWeight.Bold)
+                val small = MaterialTheme.typography.bodySmall
+                if (!shares) Text("nesdílí polohu", style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else Row {
+                    Text(ago(m.t, t), style = small, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (m.battery >= 0) Text("  •  baterie ${m.battery} %", style = small,
+                        color = if (m.battery < 20) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (shares && t - m.t < 3 * 60_000 && t - m.movedAt > 10 * 60_000)
+                    Text("Nehýbe se už ${(t - m.movedAt) / 60_000} min", style = small, color = MaterialTheme.colorScheme.error)
+            }
+            if (shares && !mine) Column(horizontalAlignment = Alignment.End) {
+                if (me != null) Text(distanceText(me, m.lat!!, m.lon!!), fontWeight = FontWeight.Bold)
+                Text("na mapě ›", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 @Composable
 private fun People(showOnMap: (String) -> Unit, addGroup: () -> Unit) {
     var settings by remember { mutableStateOf(false) }
@@ -130,53 +168,42 @@ private fun People(showOnMap: (String) -> Unit, addGroup: () -> Unit) {
     val people = Group.members.value.sortedWith { x, y ->
         if (x.uid == Group.uid) -1 else if (y.uid == Group.uid) 1 else collator.compare(x.name, y.name)
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var manage by remember { mutableStateOf(false) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp)) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { confirmSos = true }, Modifier.fillMaxWidth().height(64.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC4162F), contentColor = Color.White)) {
-                    Text("SOS – potřebuju pomoc", fontWeight = FontWeight.Black)
+            Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { confirmSos = true }, Modifier.weight(1f).height(60.dp), shape = MaterialTheme.shapes.medium,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC4162F), contentColor = Color.White)) {
+                        Text("SOS", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
+                    }
+                    if (Group.sosAt.value == 0L) RescueButton(Modifier.weight(1f), "Horská služba")
                 }
                 SosBanner()
-                if (Group.sosAt.value == 0L) RescueButton(Modifier.fillMaxWidth())
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Kód skupiny: ${Group.code.value}", fontWeight = FontWeight.Bold)
-                        Text("Sdílet moji polohu")
-                    }
+            }
+        }
+        item {
+            SectionCard("Moje poloha") {
+                SettingRow("Sdílet moji polohu", if (share) "Parta tě vidí na mapě" else "Parta tě teď nevidí") {
                     Switch(share, { on ->
                         fun apply() { share = on; Group.sharing = on; service(c, RecorderService.REFRESH) }
                         if (!on) apply() else if (hasLocation(c)) withGps { apply() }
                     })
                 }
-                if (!hasLocation(c)) Text("Nejdřív povol polohu tlačítkem Začít lyžovat.")
-                OutlinedButton(onClick = { shareText(c, "Přidej se do mé skupiny ${Group.active.title} v aplikaci Skigroup. Kód: ${Group.code.value}\nhttps://github.com/Fojtik-Ondrej/skigroup/releases/latest") },
-                    Modifier.fillMaxWidth()) { Text("Pozvat do skupiny") }
-                OutlinedButton(onClick = { settings = true }, Modifier.fillMaxWidth()) { Text("Název a barva skupiny") }
-                OutlinedButton(onClick = addGroup, Modifier.fillMaxWidth()) { Text("Vytvořit nebo přidat další skupinu") }
-                TextButton(onClick = { confirmLeave = true }, Modifier.fillMaxWidth()) {
-                    Text("Opustit aktuální skupinu", color = MaterialTheme.colorScheme.error)
-                }
+                if (!hasLocation(c)) Text("Nejdřív povol polohu tlačítkem Začít lyžovat.", style = MaterialTheme.typography.bodySmall)
             }
         }
+        items(people, key = { it.uid }) { m -> Person(m, me, t, showOnMap) }
         item {
-            Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                HorizontalDivider(Modifier.weight(1f), thickness = 2.dp, color = Color(Group.color(Group.code.value)))
-                Text("Lidé ve skupině (${people.size})", Modifier.padding(horizontal = 12.dp), fontWeight = FontWeight.Bold)
-                HorizontalDivider(Modifier.weight(1f), thickness = 2.dp, color = Color(Group.color(Group.code.value)))
-            }
-        }
-        items(people, key = { it.uid }) { m ->
-            ElevatedCard(Modifier.fillMaxWidth().clickable { if (m.lat != null) showOnMap(m.uid) }) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(m.name + if (m.uid == Group.uid) " (já)" else "", fontWeight = FontWeight.Bold)
-                    if (m.lat == null || m.lon == null) Text("Nesdílí polohu")
-                    else {
-                        Text("Poloha ${ago(m.t, t)}" + (if (m.battery >= 0) "  •  baterie ${m.battery} %" else "") + "  •  ${m.kmh.toInt()} km/h")
-                        if (me != null && m.uid != Group.uid) Text(distanceText(me, m.lat, m.lon) + "  •  klepnutím ukážeš cestu na mapě")
-                        if (t - m.t < 3 * 60_000 && t - m.movedAt > 10 * 60_000)
-                            Text("Nehýbe se už ${(t - m.movedAt) / 60_000} min", color = MaterialTheme.colorScheme.error)
+            SectionCard {
+                SettingRow("Správa skupiny", "Název a barva, další skupina, opustit", { manage = !manage }) {
+                    Text(if (manage) "▴" else "▾")
+                }
+                if (manage) {
+                    SettingRow("Název a barva skupiny", onClick = { settings = true })
+                    SettingRow("Vytvořit nebo přidat další skupinu", onClick = addGroup)
+                    TextButton(onClick = { confirmLeave = true }, Modifier.fillMaxWidth()) {
+                        Text("Opustit aktuální skupinu", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

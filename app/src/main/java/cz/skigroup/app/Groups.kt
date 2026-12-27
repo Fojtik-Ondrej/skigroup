@@ -46,19 +46,56 @@ fun GroupSwitcher(modifier: Modifier = Modifier, addGroup: () -> Unit) {
                 if (code.isNotEmpty()) Text("  ▾")
             }
         }
-        DropdownMenu(menu, { menu = false }) {
-            Group.codes.forEach { c ->
-                DropdownMenuItem(
-                    leadingIcon = { Dot(Color(Group.color(c)), 14) },
-                    text = { Text(Group.feeds[c]?.title.orEmpty(), fontWeight = if (c == code) FontWeight.Bold else FontWeight.Normal) },
-                    trailingIcon = { Group.unread(c).let { if (it > 0) Badge { Text("$it") } } },
-                    onClick = { Group.select(c); menu = false },
-                )
+        GroupMenu(menu, { menu = false }, addGroup)
+    }
+}
+
+@Composable
+private fun GroupMenu(open: Boolean, close: () -> Unit, addGroup: () -> Unit) {
+    val code = Group.code.value
+    DropdownMenu(open, close) {
+        Group.codes.forEach { c ->
+            DropdownMenuItem(
+                leadingIcon = { Dot(Color(Group.color(c)), 14) },
+                text = { Text(Group.feeds[c]?.title.orEmpty(), fontWeight = if (c == code) FontWeight.Bold else FontWeight.Normal) },
+                trailingIcon = { Group.unread(c).let { if (it > 0) Badge { Text("$it") } } },
+                onClick = { Group.select(c); close() },
+            )
+        }
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text("+ Přidat skupinu") }, onClick = { close(); addGroup() })
+    }
+}
+
+/** Záhlaví záložky Skupina: přepínač skupin, kód, pozvánka a nastavení. */
+@Composable
+fun GroupHeader(addGroup: () -> Unit) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    val code = Group.code.value
+    BlueHeader {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                Column(Modifier.fillMaxWidth().clickable { menu = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Dot(Color(Group.color(code)), 14)
+                        Text(Group.active.title + " ▾", Modifier.padding(start = 8.dp).weight(1f, false), color = Color.White,
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        if (Group.codes.any { it != code && Group.unread(it) > 0 }) Box(Modifier.padding(start = 6.dp)) { Dot() }
+                    }
+                    Text("${members(Group.members.value.size)}  •  kód $code", style = MaterialTheme.typography.bodySmall, color = HEADER_SOFT)
+                }
+                GroupMenu(menu, { menu = false }, addGroup)
             }
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("+ Přidat skupinu") }, onClick = { menu = false; addGroup() })
+            val white = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+            OutlinedButton(onClick = { shareText(context, "Přidej se do mé skupiny ${Group.active.title} v aplikaci Skigroup. Kód: $code\nhttps://github.com/Fojtik-Ondrej/skigroup/releases/latest") },
+                colors = white) { Text("Pozvat") }
+            OutlinedButton(onClick = { settings = true }, colors = white, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("⚙") }
         }
     }
+    if (settings) GroupSettingsDialog { settings = false }
 }
 
 /** SOS se odešle až po dvou vteřinách držení, aby se nespustilo v kapse. */

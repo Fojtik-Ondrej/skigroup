@@ -56,12 +56,12 @@ private fun dial(c: Context, number: String) {
 }
 
 @Composable
-fun RescueButton(modifier: Modifier = Modifier) {
+fun RescueButton(modifier: Modifier = Modifier, label: String = "📞 Zavolat horskou službu") {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     var country by remember { mutableStateOf("") }
     OutlinedButton(onClick = { open = true; findCountry(context) { country = it } }, modifier.height(48.dp)) {
-        Text("📞 Zavolat horskou službu")
+        Text(label, maxLines = 1)
     }
     if (open) {
         val here = RESCUE.firstOrNull { it.first == country }
