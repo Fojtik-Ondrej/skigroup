@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,7 +23,14 @@ import kotlinx.coroutines.withContext
 /** Úvodní obrázek s horami, kreslený přímo v aplikaci. */
 @Composable
 fun Hero(recording: Boolean) {
-    Box(Modifier.fillMaxWidth().height(200.dp).clip(MaterialTheme.shapes.large)
+    val context = LocalContext.current
+    val month by produceState<Double?>(null, recording) {
+        value = withContext(Dispatchers.IO) {
+            val since = System.currentTimeMillis() - 30L * 24 * 3600_000
+            Store.ids(context).filter { it >= since }.sumOf { Analyzer.stats(Store.load(context, it)).skiM }
+        }
+    }
+    Box(Modifier.fillMaxWidth().height(210.dp).clip(MaterialTheme.shapes.large)
         .background(Brush.verticalGradient(listOf(Color(0xFF062344), Color(0xFF0B5CAD), Color(0xFF6DB6F2))))) {
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
@@ -42,6 +50,15 @@ fun Hero(recording: Boolean) {
         Column(Modifier.padding(22.dp)) {
             Text("Skigroup", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Color.White)
             Text(if (recording) "● Lyžování se zaznamenává" else date(System.currentTimeMillis(), "EEEE d. MMMM"), color = Color(0xFFE5F1FF))
+            month?.let {
+                // Tmavý podklad, aby byl text čitelný i přes světlé hory.
+                Row(Modifier.padding(top = 10.dp).clip(CircleShape).background(Color(0xB3062344))
+                    .padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
+                    Text(km(it), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = Color.White)
+                    Text("  na lyžích za 30 dní", style = MaterialTheme.typography.labelMedium, color = Color(0xFFE5F1FF),
+                        modifier = Modifier.padding(bottom = 3.dp))
+                }
+            }
         }
     }
 }

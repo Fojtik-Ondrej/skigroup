@@ -17,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -43,11 +45,29 @@ private fun Sketch(p: List<Pt>) {
 }
 
 @Composable
-private fun Tile(value: String, label: String, modifier: Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-        Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(label, style = MaterialTheme.typography.labelSmall)
+private fun Value(value: String, label: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFBBD6F5))
+    }
+}
+
+/** Souhrn všech záznamů ve složce na jedné kartě. */
+@Composable
+private fun Summary(days: List<Day>) {
+    val skiM = days.sumOf { it.stats.skiM }
+    val skiMs = days.sumOf { it.stats.skiMs }
+    val time = days.sumOf { it.stats.durationMs }
+    val average = if (skiMs > 0) num(skiM / (skiMs / 1000.0) * 3.6) else "–"
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(Brush.linearGradient(listOf(Color(0xFF062344), Color(0xFF0B5CAD)))).padding(20.dp)) {
+        Text("Nalyžováno", style = MaterialTheme.typography.labelLarge, color = Color(0xFFBBD6F5))
+        Text(km(skiM), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black, color = Color.White)
+        HorizontalDivider(Modifier.padding(vertical = 14.dp), color = Color(0x33FFFFFF))
+        Row(Modifier.fillMaxWidth()) {
+            Value(num(days.maxOfOrNull { it.stats.maxKmh } ?: 0.0), "max km/h", Modifier.weight(1f))
+            Value(average, "průměr km/h", Modifier.weight(1f))
+            Value("${time / 3_600_000} h ${time / 60_000 % 60} min", "celkový čas", Modifier.weight(1.4f))
         }
     }
 }
@@ -91,16 +111,7 @@ fun Days(folder: String, setFolder: (String) -> Unit, open: (Long) -> Unit) {
                 if (folder.isEmpty()) Text("Moje lyžování", Modifier.padding(top = 8.dp, bottom = 10.dp),
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 else TextButton(onClick = { setFolder(folder.substringBeforeLast("/", "")) }) { Text("‹ $folder") }
-                val time = inside.sumOf { it.stats.durationMs }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Tile("${inside.size}", "záznamů", Modifier.weight(1f))
-                    Tile("${time / 3_600_000} h ${time / 60_000 % 60} min", "celkový čas", Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Tile(km(inside.sumOf { it.stats.skiM }), "na lyžích", Modifier.weight(1f))
-                    Tile(num(inside.maxOfOrNull { it.stats.maxKmh } ?: 0.0), "max km/h", Modifier.weight(1f))
-                }
+                Summary(inside)
             }
             items(children.chunked(2)) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -119,6 +130,12 @@ fun Days(folder: String, setFolder: (String) -> Unit, open: (Long) -> Unit) {
                 }
             }
             if (here.isEmpty() && children.isEmpty()) item { Text("Zatím tu nic není.", Modifier.padding(16.dp)) }
+            if (inside.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Bottom) {
+                    Text("Poslední záznamy", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("záznamů: ${inside.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                }
+            }
             here.groupBy { date(it.id, "LLLL yyyy") }.forEach { (month, list) ->
                 item(key = month) {
                     Text(month.replaceFirstChar { it.uppercase() }, Modifier.padding(top = 8.dp),
