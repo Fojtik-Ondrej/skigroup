@@ -387,7 +387,7 @@ private fun DayDetail(id: Long, back: () -> Unit) {
                     if (Group.code.value.isNotEmpty()) DropdownMenuItem({ Text("Poslat do chatu skupiny") }, {
                         menu = false; Group.send("$title: " + summary.joinToString { "${it.first} ${it.second}" })
                     })
-                    DropdownMenuItem({ Text("Export GPX") }, { menu = false; exportGpx(context, id, points) })
+                    DropdownMenuItem({ Text("Export GPX") }, { menu = false; exportGpx(context, id, Store.raw(context, id)) })
                     DropdownMenuItem({ Text("Smazat") }, { menu = false; confirm = true })
                 }
             }

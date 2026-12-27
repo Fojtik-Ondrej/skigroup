@@ -13,7 +13,9 @@ object Store {
     fun file(c: Context, id: Long) = File(dir(c), "$id.csv")
     fun ids(c: Context): List<Long> =
         dir(c).listFiles().orEmpty().mapNotNull { it.name.removeSuffix(".csv").toLongOrNull() }.sortedDescending()
-    fun load(c: Context, id: Long): List<Pt> =
+    /** Vyčištěná trasa pro mapu a statistiky; raw zůstává tak, jak ji telefon změřil. */
+    fun load(c: Context, id: Long): List<Pt> = Clean.track(raw(c, id))
+    fun raw(c: Context, id: Long): List<Pt> =
         file(c, id).takeIf { it.exists() }?.readLines().orEmpty().mapNotNull { Pt.parse(it) }
     fun append(c: Context, id: Long, p: Pt) = file(c, id).appendText(p.csv() + "\n")
     fun delete(c: Context, id: Long) { file(c, id).delete(); setFolder(c, id, "") }

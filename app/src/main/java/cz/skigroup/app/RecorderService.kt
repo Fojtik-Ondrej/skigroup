@@ -38,6 +38,8 @@ class RecorderService : Service(), SensorEventListener {
     private var baroAnchor: Double? = null
     private var lastMoveAt = 0L
     private var lastStatsAt = 0L
+    private var pauseAlt: Double? = null
+    private var reminded = false
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) = result.locations.forEach(::onFix)
@@ -56,7 +58,11 @@ class RecorderService : Service(), SensorEventListener {
                 Store.setGapNext(this, false)
                 if (Group.code.value.isNotEmpty()) Group.sharing = true
             }
-            PAUSE -> if (Store.activeId(this) != 0L) Store.setPausedAt(this, System.currentTimeMillis())
+            PAUSE -> if (Store.activeId(this) != 0L) {
+                Store.setPausedAt(this, System.currentTimeMillis())
+                pauseAlt = null
+                reminded = false
+            }
             RESUME -> if (Store.pausedAt(this) != 0L) {
                 Store.setPausedAt(this, 0L)
                 Store.setGapNext(this, true)
@@ -97,10 +103,11 @@ class RecorderService : Service(), SensorEventListener {
             if (id != 0L) publish()
             id = active
             points.clear()
-            if (id != 0L) { points.addAll(Store.load(this, id)); publish() }
+            if (id != 0L) { points.addAll(Store.raw(this, id)); publish() }
         }
         Live.recording.value = id != 0L
         Live.pausedAt.value = paused
+        if (paused == 0L) getSystemService(NotificationManager::class.java).cancel(REMINDER)
         if (!started) begin()
         power()
         return START_STICKY
@@ -124,7 +131,7 @@ class RecorderService : Service(), SensorEventListener {
         if (paused && !Group.sharing) {
             fused.removeLocationUpdates(callback)
             interval = 0L
-            wake?.takeIf { it.isHeld }?.release()
+            wake?.acquire(14 * 3600_000L)   // barometr hlídá, jestli nezapomněl pokračovat
             return
         }
         wake?.acquire(14 * 3600_000L)
@@ -185,6 +192,11 @@ class RecorderService : Service(), SensorEventListener {
         val raw = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0]).toDouble()
         val alt = baroAlt?.let { it + (raw - it) * 0.15 } ?: raw
         baroAlt = alt
+        if (Live.pausedAt.value != 0L) {
+            val from = pauseAlt ?: alt.also { pauseAlt = it }
+            if (!reminded && abs(alt - from) > 30) { reminded = true; remind() }
+            return
+        }
         // Klesání po pauze probudí častější GPS dřív, než přijde další poloha.
         val anchor = baroAnchor ?: alt.also { baroAnchor = it }
         if (abs(alt - anchor) > 6) {
@@ -196,11 +208,24 @@ class RecorderService : Service(), SensorEventListener {
         }
     }
 
+    private fun remind() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("remind", "Připomenutí pauzy", NotificationManager.IMPORTANCE_HIGH))
+        val resume = PendingIntent.getService(this, 2, Intent(this, RecorderService::class.java).setAction(RESUME), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(REMINDER, NotificationCompat.Builder(this, "remind")
+            .setSmallIcon(R.drawable.ic_mountain)
+            .setContentTitle("Nezapomněl jsi pokračovat?")
+            .setContentText("Měníš výšku, ale lyžování je pozastavené.")
+            .setContentIntent(open).addAction(0, "Pokračovat", resume).setAutoCancel(true).build())
+    }
+
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
     private fun publish() {
         lastStatsAt = System.currentTimeMillis()
-        val copy = points.toList()
+        val copy = Clean.track(points)
+            .let { if (it === points) points.toList() else it }
         Live.points.value = copy
         Live.stats.value = Analyzer.stats(copy)
     }
@@ -230,12 +255,14 @@ class RecorderService : Service(), SensorEventListener {
             wake?.takeIf { it.isHeld }?.release()
             if (id != 0L) publish()
         }
+        getSystemService(NotificationManager::class.java).cancel(REMINDER)
         Live.recording.value = false
         Live.pausedAt.value = 0L
         super.onDestroy()
     }
 
     companion object {
+        private const val REMINDER = 7
         const val START = "start"
         const val STOP = "stop"
         const val DISCARD = "discard"
