@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
@@ -241,6 +242,13 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
     val selecting = group && Offline.selecting.value
     val t = now()
     var pressed by remember { mutableStateOf<Triple<Double, Double, String>?>(null) }
+    val stops = if (group) Navigation.stops.value else emptyList()
+    val legs = remember(Navigation.segments.value, group) {
+        if (group) Navigation.segments.value.flatMap { it.legs.orEmpty() } else emptyList()
+    }
+    var mapHeight by remember { mutableIntStateOf(0) }
+    var panelHeight by remember { mutableIntStateOf(0) }
+    var routes by remember { mutableStateOf(false) }
     val inGroup = group && Group.code.value.isNotEmpty()
     val friends = if (inGroup) Group.members.value.filter { it.uid != Group.uid && it.lat != null } else emptyList()
     val pins = if (inGroup) Group.pins.value else emptyList()
@@ -248,19 +256,26 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
         pins.map { Marker(it.id, it.lat, it.lon, it.title, "#E8701F") } +
         listOfNotNull(Group.chat.value.firstOrNull { inGroup && "sos:${it.id}" == focus && it.lat != null }?.let {
             Marker("sos:${it.id}", it.lat!!, it.lon!!, "SOS ${it.name}", "#D7263D") }) +
-        listOfNotNull(Navigation.goal.value?.takeIf { group }?.let { Marker("goal", it.lat, it.lon, "Cíl", "#FF2D95") }) +
-        listOfNotNull(Navigation.start.value?.takeIf { group && Navigation.goal.value != null }?.let { Marker("start", it.lat, it.lon, "Start", "#1F8A4C") }) +
+        stops.mapIndexedNotNull { i, s ->
+            val p = s.pos ?: return@mapIndexedNotNull null
+            when (i) {
+                0 -> Marker("stop", p.lat, p.lon, "Start", "#1F8A4C")
+                stops.size - 1 -> Marker("stop", p.lat, p.lon,
+                    routeTotal(Navigation.segments.value, Navigation.speed.value)?.let { "${it.first} • ${it.second}" } ?: "Cíl", "#FF2D95")
+                else -> Marker("stop", p.lat, p.lon, "Bod ${i + 1}", "#2563EB")
+            }
+        } +
         listOfNotNull(selected?.let { Marker("sel", it.lat, it.lon, "", "#111827") })
     val friend = friends.firstOrNull { it.uid == target }
     val pin = pins.firstOrNull { it.id == target }
     val sos = if (inGroup) Group.chat.value.firstOrNull { "sos:${it.id}" == target && it.lat != null && it.lon != null } else null
     val goal = friend?.let { it.lat!! to it.lon!! } ?: pin?.let { it.lat to it.lon } ?: sos?.let { it.lat!! to it.lon!! }
     val guide = if (here != null && goal != null) here to here.copy(lat = goal.first, lon = goal.second) else null
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().onSizeChanged { mapHeight = it.height }) {
         TrackMap(points, here, Modifier.fillMaxSize(), markers, guide,
             onPick = { if (pick != null) pick(it) else own = it; target = null },
-            onTap = if (group && Navigation.pickingStart.value) { lat, lon -> Navigation.startAt(context, Pos(lat, lon)) } else null,
-            route = if (group) Navigation.legs.value else emptyList(),
+            onTap = if (group && Navigation.picking.value != null) { lat, lon -> Navigation.picked(context, Pos(lat, lon)) } else null,
+            route = legs, routeInset = if (stops.isEmpty()) 0 else panelHeight,
             onMarker = { target = it },
             onLongPress = { lat, lon, name -> if (group) pressed = Triple(lat, lon, name) },
             center = if (focus != null) goal else null,
@@ -274,7 +289,10 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
             friend?.let {
                 Card(Modifier.clickable { target = null }) {
                     Text(it.name + (here?.let { h -> ": " + distanceText(h, it.lat!!, it.lon!!) } ?: "") + "  •  ${ago(it.t, t)}", Modifier.padding(12.dp))
-                    TextButton(onClick = { Navigation.to(context, it.lat!!, it.lon!!, it.name); target = null }) { Text("Navigovat") }
+                    Row {
+                        TextButton(onClick = { Navigation.to(context, it.lat!!, it.lon!!, it.name); target = null }) { Text("Navigovat") }
+                        if (stops.isNotEmpty()) TextButton(onClick = { Navigation.addStop(context, Pos(it.lat!!, it.lon!!), it.name); target = null }) { Text("Přidat do trasy") }
+                    }
                 }
             }
             pin?.let {
@@ -282,16 +300,18 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
                     PinBody(it)
                     Row {
                         TextButton(onClick = { Navigation.to(context, it.lat, it.lon, it.title); target = null }) { Text("Navigovat") }
+                        if (stops.isNotEmpty()) TextButton(onClick = { Navigation.addStop(context, Pos(it.lat, it.lon), it.title); target = null }) { Text("Do trasy") }
                         TextButton(onClick = { target = null }) { Text("Zavřít") }
                     }
                 }
             }
         }
-        if (group && Navigation.goal.value != null) NavigationPanel(Modifier.align(Alignment.BottomCenter).padding(8.dp))
+        if (stops.isNotEmpty()) RoutePanel(mapHeight, Modifier.align(Alignment.BottomCenter)) { panelHeight = it }
         else Column(Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 36.dp)) {
             if (group && Offline.status.value.isNotEmpty()) Card(Modifier.clickable { Offline.status.value = "" }) {
                 Text(Offline.status.value, Modifier.padding(8.dp))
             }
+            if (group && !selecting) FilledTonalButton(onClick = { routes = true }) { Text("Trasy") }
             if (group) FilledTonalButton(onClick = { Offline.selecting.value = !selecting }) {
                 Text(if (selecting) "Zrušit výběr" else "Stáhnout oblast")
             }
@@ -314,14 +334,18 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
             onDismissRequest = { pressed = null }, title = { Text(name.ifEmpty { "Vybrané místo" }) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { Navigation.to(context, lat, lon, name.ifEmpty { "vybrané místo" }); pressed = null },
-                        Modifier.fillMaxWidth()) { Text("Navigovat sem") }
+                    val label = name.ifEmpty { "Vybrané místo" }
+                    if (stops.isNotEmpty()) Button(onClick = { Navigation.addStop(context, Pos(lat, lon), label); pressed = null },
+                        Modifier.fillMaxWidth()) { Text("Přidat jako zastávku") }
+                    Button(onClick = { Navigation.to(context, lat, lon, label); pressed = null },
+                        Modifier.fillMaxWidth()) { Text(if (stops.isEmpty()) "Navigovat sem" else "Nová trasa sem") }
                     if (inGroup) OutlinedButton(onClick = { newPin = pressed; pressed = null }, Modifier.fillMaxWidth()) { Text("Připnout špendlík") }
                 }
             },
             confirmButton = { TextButton(onClick = { pressed = null }) { Text("Zrušit") } },
         )
     }
+    if (routes) RoutesDialog { routes = false }
     newPin?.let { NewPin(it.first, it.second, it.third) { newPin = null } }
 }
 

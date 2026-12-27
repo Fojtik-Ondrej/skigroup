@@ -271,6 +271,7 @@ fun TrackMap(
     onLongPress: (Double, Double, String) -> Unit = { _, _, _ -> },
     selecting: Boolean = false, onSelected: (DoubleArray) -> Unit = {},
     route: List<Leg> = emptyList(), onTap: ((Double, Double) -> Unit)? = null,
+    routeInset: Int = 0,
     metric: Metric = Metric.SPEED, fit: Boolean = false, center: Pair<Double, Double>? = null,
 ) {
     val context = LocalContext.current
@@ -281,6 +282,7 @@ fun TrackMap(
     val current by rememberUpdatedState(points)
     val pick by rememberUpdatedState(onPick)
     val tapped by rememberUpdatedState(onTap)
+    val inset by rememberUpdatedState(routeInset)
     val marker by rememberUpdatedState(onMarker)
     val longPress by rememberUpdatedState(onLongPress)
     val view = remember {
@@ -402,6 +404,14 @@ fun TrackMap(
             f.put(path(leg.points.map { Pt(0, it.lat, it.lon, 0.0, 0.0, 0.0) }, color))
         }
         (style?.getSource("route") as? GeoJsonSource)?.setGeoJson(collection(f))
+        // Celá trasa se ukáže nad panelem.
+        val all = route.flatMap { it.points }
+        if (style != null && all.size > 1) view.post {
+            val bounds = LatLngBounds.Builder().also { b -> all.forEach { b.include(LatLng(it.lat, it.lon)) } }.build()
+            val bottom = inset.coerceAtMost(view.height * 3 / 5)
+            map?.easeCamera(CameraUpdateFactory.newLatLngBounds(bounds, 90, 160, 90, bottom + 60))
+            centered = true
+        }
     }
     LaunchedEffect(style, Offline.version.value) {
         val f = pisteFile(context)
