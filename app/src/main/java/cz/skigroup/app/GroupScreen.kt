@@ -147,8 +147,9 @@ private fun Person(m: Member, me: Pt?, t: Long, showOnMap: (String) -> Unit) {
                     Text("Nehýbe se už ${(t - m.movedAt) / 60_000} min", style = small, color = MaterialTheme.colorScheme.error)
             }
             if (shares && !mine) Column(horizontalAlignment = Alignment.End) {
-                if (me != null) Text(distanceText(me, m.lat!!, m.lon!!), fontWeight = FontWeight.Bold)
-                Text("na mapě ›", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val where = me?.let { distanceText(it, m.lat!!, m.lon!!) }
+                if (where != null) Text(where.substringBefore(" na "), fontWeight = FontWeight.Bold)
+                Text((where?.substringAfter(" na ") ?: "na mapě") + " ›", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
