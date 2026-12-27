@@ -112,7 +112,10 @@ object Analyzer {
         var liftMs = 0L
         var max = 0.0
         var paused = 0L
+        var run = 0.0
+        var longest = 0.0
         for (n in 1 until p.size) {
+            if (p[n].gap || k[n] != Kind.SKI) run = 0.0
             if (p[n].gap) { paused += p[n].t - p[n - 1].t; continue }
             val d = distance(p[n - 1], p[n])
             val dt = p[n].t - p[n - 1].t
@@ -121,6 +124,7 @@ object Analyzer {
             when (k[n]) {
                 Kind.SKI -> {
                     ski += d; skiMs += dt
+                    run += d; longest = maxOf(longest, run)
                     if (p[n].acc <= 25 && p[n].speed < 45) max = maxOf(max, p[n].speed)
                 }
                 Kind.LIFT -> liftMs += dt
@@ -131,7 +135,7 @@ object Analyzer {
             runs, lifts, ski, total, drop, max * 3.6,
             if (skiMs > 0) ski / (skiMs / 1000.0) * 3.6 else 0.0,
             skiMs, liftMs, p.last().t - p.first().t - paused,
-            p.maxOf { it.alt }, p.minOf { it.alt },
+            p.maxOf { it.alt }, p.minOf { it.alt }, longest,
         )
     }
 }

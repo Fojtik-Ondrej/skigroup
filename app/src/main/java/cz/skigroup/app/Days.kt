@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Calendar
 
 private class Day(val id: Long, val stats: Stats, val folder: String, val sketch: List<Pt>)
 
@@ -49,6 +52,49 @@ private fun Value(value: String, label: String, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
         Text(label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFBBD6F5))
+    }
+}
+
+/** Lyžařská sezóna začíná v září. */
+private fun seasonStart(now: Long): Long = Calendar.getInstance().run {
+    timeInMillis = now
+    val year = if (get(Calendar.MONTH) >= Calendar.SEPTEMBER) get(Calendar.YEAR) else get(Calendar.YEAR) - 1
+    clear()
+    set(year, Calendar.SEPTEMBER, 1)
+    timeInMillis
+}
+
+/** Nejlepší výkony této sezóny; klepnutí otevře den, kdy padly. */
+@Composable
+private fun Records(all: List<Day>, open: (Long) -> Unit) {
+    val season = all.filter { it.id >= seasonStart(System.currentTimeMillis()) && it.stats.skiM >= 100 }
+    if (season.isEmpty()) return
+    var shown by rememberSaveable { mutableStateOf(false) }
+    Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column {
+            Row(Modifier.fillMaxWidth().clickable { shown = !shown }.padding(14.dp)) {
+                Text("🏆 Rekordy sezóny", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                Text(if (shown) "Skrýt" else "Ukázat", color = MaterialTheme.colorScheme.secondary)
+            }
+            if (shown) listOf<Triple<String, (Stats) -> Double, (Double) -> String>>(
+                Triple("Nejvyšší rychlost", { it.maxKmh }, { "${num(it)} km/h" }),
+                Triple("Nejdelší sjezd", { it.longestRunM }, { km(it) }),
+                Triple("Nejvíc na lyžích za záznam", { it.skiM }, { km(it) }),
+                Triple("Nejvíc výškových metrů", { it.dropM }, { "${num(it)} m" }),
+                Triple("Nejvíc sjezdů", { it.runs.toDouble() }, { num(it) }),
+            ).forEach { (label, value, text) ->
+                val best = season.maxBy { value(it.stats) }
+                if (value(best.stats) > 0) Row(Modifier.fillMaxWidth().clickable { open(best.id) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(label)
+                        Text(date(best.id, "EEE d. M. yyyy"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(text(value(best.stats)), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
     }
 }
 
@@ -112,6 +158,7 @@ fun Days(folder: String, setFolder: (String) -> Unit, open: (Long) -> Unit) {
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 else TextButton(onClick = { setFolder(folder.substringBeforeLast("/", "")) }) { Text("‹ $folder") }
                 Summary(inside)
+                if (folder.isEmpty()) Records(all, open)
             }
             items(children.chunked(2)) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
