@@ -183,31 +183,42 @@ private fun Ski(openDay: (Long) -> Unit, openGroup: () -> Unit) {
         SosBanner(Modifier.padding(bottom = 14.dp))
         Hero(recording)
         Spacer(Modifier.height(14.dp))
-        Button(
+        val paused = if (recording) Live.pausedAt.value else 0L
+        if (recording) {
+            if (paused != 0L) Text("Pozastaveno od ${date(paused, "H:mm")}. Nic se nezaznamenává.",
+                Modifier.padding(bottom = 8.dp), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { service(context, if (paused != 0L) RecorderService.RESUME else RecorderService.PAUSE) },
+                    modifier = Modifier.weight(1f).height(84.dp), shape = MaterialTheme.shapes.large,
+                    colors = if (paused != 0L) ButtonDefaults.buttonColors()
+                    else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
+                ) { Text(if (paused != 0L) "Pokračovat" else "Pozastavit", fontSize = 20.sp) }
+                Button(onClick = { confirm = true }, modifier = Modifier.weight(1f).height(84.dp), shape = MaterialTheme.shapes.large,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("Ukončit", fontSize = 20.sp) }
+            }
+        } else Button(
             onClick = {
-                if (recording) confirm = true
-                else ask.launch(
+                ask.launch(
                     if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
                         Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.POST_NOTIFICATIONS)
                     else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             },
-            colors = if (recording) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            else ButtonDefaults.buttonColors(),
             modifier = Modifier.fillMaxWidth().height(84.dp), shape = MaterialTheme.shapes.large,
-        ) { Text(if (recording) "Ukončit lyžování" else "Začít lyžovat", fontSize = 24.sp) }
+        ) { Text("Začít lyžovat", fontSize = 24.sp) }
         if (denied && !recording) Text("Bez povolení přesné polohy nelze lyžování zaznamenat. Povol ho v nastavení telefonu.",
             color = MaterialTheme.colorScheme.error)
         if (gpsOff && !recording) Text("Lyžování se nespustilo, protože je vypnutá poloha (GPS).", color = MaterialTheme.colorScheme.error)
         val time = now()
-        if (recording && remember(time) { !gpsOn(context) }) Text("Poloha (GPS) je vypnutá, záznam se teď neukládá!",
+        if (recording && paused == 0L && remember(time) { !gpsOn(context) }) Text("Poloha (GPS) je vypnutá, záznam se teď neukládá!",
             color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         if (Group.sosAt.value == 0L) RescueButton(Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
         if (recording) {
-            val last = Live.last.value
+            val last = Live.last.value.takeIf { paused == 0L }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Stat("Rychlost teď", last?.let { "${num(it.speed * 3.6)} km/h" } ?: "čekám na GPS", Modifier.weight(1f))
+                Stat("Rychlost teď", last?.let { "${num(it.speed * 3.6)} km/h" } ?: if (paused != 0L) "pauza" else "čekám na GPS", Modifier.weight(1f))
                 Stat("Výška", last?.let { "${num(it.alt)} m" } ?: "…", Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))

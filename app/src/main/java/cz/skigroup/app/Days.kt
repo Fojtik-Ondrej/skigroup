@@ -38,7 +38,7 @@ private fun Sketch(p: List<Pt>) {
         val span = maxOf((p.maxOf { it.lon } - lonMin) * k, p.maxOf { it.lat } - latMin, 1e-4)
         fun at(q: Pt) = Offset(((q.lon - lonMin) * k / span * size.width).toFloat(),
             (size.height - (q.lat - latMin) / span * size.height).toFloat())
-        for (i in 1 until p.size) drawLine(color, at(p[i - 1]), at(p[i]), 2.dp.toPx(), StrokeCap.Round)
+        for (i in 1 until p.size) if (!p[i].gap) drawLine(color, at(p[i - 1]), at(p[i]), 2.dp.toPx(), StrokeCap.Round)
     }
 }
 

@@ -3,16 +3,18 @@ package cz.skigroup.app
 import kotlin.math.*
 
 /** Jeden zaznamenaný bod. Čas v ms, výška v m, rychlost v m/s, přesnost v m. */
-data class Pt(val t: Long, val lat: Double, val lon: Double, val alt: Double, val speed: Double, val acc: Double) {
-    fun csv() = "$t,$lat,$lon,$alt,$speed,$acc"
+data class Pt(val t: Long, val lat: Double, val lon: Double, val alt: Double, val speed: Double, val acc: Double,
+    /** První bod po pozastavení: s předchozím ho nic nespojuje. */
+    val gap: Boolean = false) {
+    fun csv() = "$t,$lat,$lon,$alt,$speed,$acc" + if (gap) ",g" else ""
     companion object {
         fun parse(s: String): Pt? {
             val p = s.split(",")
-            if (p.size != 6) return null
+            if (p.size != 6 && p.size != 7) return null
             return Pt(
                 p[0].toLongOrNull() ?: return null, p[1].toDoubleOrNull() ?: return null,
                 p[2].toDoubleOrNull() ?: return null, p[3].toDoubleOrNull() ?: return null,
-                p[4].toDoubleOrNull() ?: return null, p[5].toDoubleOrNull() ?: return null,
+                p[4].toDoubleOrNull() ?: return null, p[5].toDoubleOrNull() ?: return null, p.size == 7,
             )
         }
     }
@@ -42,6 +44,12 @@ object Analyzer {
 
     /** kinds[i] popisuje úsek mezi bodem i-1 a i; kinds[0] je vždy OTHER. */
     fun classify(p: List<Pt>): List<Kind> {
+        // Části oddělené pauzou se posuzují každá zvlášť.
+        val cuts = listOf(0) + (1 until p.size).filter { p[it].gap } + p.size
+        return (1 until cuts.size).flatMap { classifyPart(p.subList(cuts[it - 1], cuts[it])) }
+    }
+
+    private fun classifyPart(p: List<Pt>): List<Kind> {
         val out = MutableList(p.size) { Kind.OTHER }
         var lo = 0
         var hi = 0
@@ -102,7 +110,9 @@ object Analyzer {
         var skiMs = 0L
         var liftMs = 0L
         var max = 0.0
+        var paused = 0L
         for (n in 1 until p.size) {
+            if (p[n].gap) { paused += p[n].t - p[n - 1].t; continue }
             val d = distance(p[n - 1], p[n])
             val dt = p[n].t - p[n - 1].t
             val moving = d > 2.0 || p[n].speed > 0.7   // šum GPS při stání se nepočítá
@@ -119,7 +129,7 @@ object Analyzer {
         return Stats(
             runs, lifts, ski, total, drop, max * 3.6,
             if (skiMs > 0) ski / (skiMs / 1000.0) * 3.6 else 0.0,
-            skiMs, liftMs, p.last().t - p.first().t,
+            skiMs, liftMs, p.last().t - p.first().t - paused,
             p.maxOf { it.alt }, p.minOf { it.alt },
         )
     }

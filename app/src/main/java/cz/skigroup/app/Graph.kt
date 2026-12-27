@@ -28,7 +28,7 @@ fun DayGraph(points: List<Pt>, metric: Metric, byDistance: Boolean, picked: Int,
     if (points.size < 2) return
     val xs = remember(points, byDistance) {
         if (!byDistance) DoubleArray(points.size) { (points[it].t - points[0].t).toDouble() }
-        else DoubleArray(points.size).also { for (i in 1 until points.size) it[i] = it[i - 1] + Analyzer.distance(points[i - 1], points[i]) }
+        else DoubleArray(points.size).also { for (i in 1 until points.size) it[i] = it[i - 1] + if (points[i].gap) 0.0 else Analyzer.distance(points[i - 1], points[i]) }
     }
     val total = maxOf(xs.last(), 1.0)
     var from by remember(points, byDistance) { mutableStateOf(0.0) }

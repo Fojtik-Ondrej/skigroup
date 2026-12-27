@@ -47,4 +47,10 @@ object Store {
     fun setMode(c: Context, m: GpsMode) = prefs(c).edit().putString("gps", m.name).apply()
     fun activeId(c: Context) = prefs(c).getLong("active", 0L)
     fun setActiveId(c: Context, id: Long) = prefs(c).edit().putLong("active", id).commit()
+    /** Čas pozastavení; 0, když se nepauzuje. */
+    fun pausedAt(c: Context) = prefs(c).getLong("paused", 0L)
+    fun setPausedAt(c: Context, t: Long) = prefs(c).edit().putLong("paused", t).commit()
+    /** Další uložený bod má začít nový úsek trasy. */
+    fun gapNext(c: Context) = prefs(c).getBoolean("gap", false)
+    fun setGapNext(c: Context, on: Boolean) = prefs(c).edit().putBoolean("gap", on).commit()
 }

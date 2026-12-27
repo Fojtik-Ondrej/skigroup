@@ -87,9 +87,10 @@ private fun trackJson(p: List<Pt>, metric: Metric): String {
     var current = color(1)
     for (i in 2 until p.size) {
         val next = color(i)
-        if (next != current) { f.put(path(p.subList(start, i), current)); start = i - 1; current = next }
+        if (p[i].gap) { if (i - start > 1) f.put(path(p.subList(start, i), current)); start = i; current = next }
+        else if (next != current) { f.put(path(p.subList(start, i), current)); start = i - 1; current = next }
     }
-    f.put(path(p.subList(start, p.size), current))
+    if (p.size - start > 1) f.put(path(p.subList(start, p.size), current))
     return collection(f)
 }
 

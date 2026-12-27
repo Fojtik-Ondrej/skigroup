@@ -23,6 +23,7 @@ object Live {
     val points = mutableStateOf<List<Pt>>(emptyList())
     val stats = mutableStateOf(Stats())
     val last = mutableStateOf<Pt?>(null)
+    val pausedAt = mutableStateOf(0L)
 }
 
 class RecorderService : Service(), SensorEventListener {
@@ -51,23 +52,37 @@ class RecorderService : Service(), SensorEventListener {
         when (intent?.action) {
             START -> if (Store.activeId(this) == 0L) {
                 Store.setActiveId(this, System.currentTimeMillis())
+                Store.setPausedAt(this, 0L)
+                Store.setGapNext(this, false)
                 if (Group.code.value.isNotEmpty()) Group.sharing = true
             }
-            STOP -> { Store.setActiveId(this, 0L); Group.sharing = false }
+            PAUSE -> if (Store.activeId(this) != 0L) Store.setPausedAt(this, System.currentTimeMillis())
+            RESUME -> if (Store.pausedAt(this) != 0L) {
+                Store.setPausedAt(this, 0L)
+                Store.setGapNext(this, true)
+                lastMoveAt = System.currentTimeMillis()
+            }
+            STOP -> { Store.setActiveId(this, 0L); Store.setPausedAt(this, 0L); Group.sharing = false }
             DISCARD -> {
                 val old = Store.activeId(this)
                 id = 0L
                 points.clear()
                 Store.setActiveId(this, 0L)
+                Store.setPausedAt(this, 0L)
                 if (old != 0L) Store.delete(this, old)
                 Group.sharing = false
             }
         }
         val active = Store.activeId(this)
-        val text = if (active != 0L) "Zaznamenávám lyžování" else "Sdílím polohu se skupinou"
+        val paused = if (active != 0L) Store.pausedAt(this) else 0L
+        val text = when {
+            paused != 0L -> "Lyžování je pozastavené"
+            active != 0L -> "Zaznamenávám lyžování"
+            else -> "Sdílím polohu se skupinou"
+        }
         try {
             ServiceCompat.startForeground(
-                this, 1, notification(text),
+                this, 1, notification(text, if (active == 0L) null else if (paused != 0L) RESUME else PAUSE),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0,
             )
         } catch (e: Exception) {
@@ -85,7 +100,9 @@ class RecorderService : Service(), SensorEventListener {
             if (id != 0L) { points.addAll(Store.load(this, id)); publish() }
         }
         Live.recording.value = id != 0L
+        Live.pausedAt.value = paused
         if (!started) begin()
+        power()
         return START_STICKY
     }
 
@@ -98,8 +115,20 @@ class RecorderService : Service(), SensorEventListener {
             sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
         }
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "skigroup:rec").apply { acquire(14 * 3600_000L) }
-        request(when (Store.mode(this)) { GpsMode.LOW -> 10_000L; else -> 1_000L })
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "skigroup:rec").apply { setReferenceCounted(false) }
+    }
+
+    /** Nastaví GPS podle toho, jestli se nahrává, pauzuje nebo jen sdílí; při pauze bez sdílení ji vypne. */
+    private fun power() {
+        val paused = Live.pausedAt.value != 0L
+        if (paused && !Group.sharing) {
+            fused.removeLocationUpdates(callback)
+            interval = 0L
+            wake?.takeIf { it.isHeld }?.release()
+            return
+        }
+        wake?.acquire(14 * 3600_000L)
+        request(when { paused -> 20_000L; Store.mode(this) == GpsMode.LOW -> 10_000L; interval in 1L..6_000L -> interval; else -> 1_000L })
     }
 
     @SuppressLint("MissingPermission")
@@ -128,7 +157,12 @@ class RecorderService : Service(), SensorEventListener {
         val p = Pt(System.currentTimeMillis(), l.latitude, l.longitude, alt, l.speed.toDouble(), l.accuracy.toDouble())
         Live.last.value = p
         Group.publish(p)
-        if (id != 0L && l.accuracy <= 40) { points.add(p); Store.append(this, id, p) }
+        if (Live.pausedAt.value != 0L) return   // poloha se jen sdílí, nic se neukládá
+        if (id != 0L && l.accuracy <= 40) {
+            val saved = if (Store.gapNext(this) && points.isNotEmpty()) p.copy(gap = true) else p
+            Store.setGapNext(this, false)
+            points.add(saved); Store.append(this, id, saved)
+        }
         else if (id == 0L) { points.add(p); if (points.size > 60) points.removeAt(0) }
         if (p.speed > 1.0) lastMoveAt = p.t
         if (id != 0L && p.t - lastStatsAt >= 5_000) publish()
@@ -155,7 +189,7 @@ class RecorderService : Service(), SensorEventListener {
         val anchor = baroAnchor ?: alt.also { baroAnchor = it }
         if (abs(alt - anchor) > 6) {
             baroAnchor = alt
-            if (interval > 6_000 && Store.mode(this) == GpsMode.AUTO) {
+            if (Live.pausedAt.value == 0L && interval > 6_000 && Store.mode(this) == GpsMode.AUTO) {
                 lastMoveAt = System.currentTimeMillis()
                 request(1_000L)
             }
@@ -171,7 +205,7 @@ class RecorderService : Service(), SensorEventListener {
         Live.stats.value = Analyzer.stats(copy)
     }
 
-    private fun notification(text: String): Notification {
+    private fun notification(text: String, action: String?): Notification {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("rec", "Záznam", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -181,6 +215,11 @@ class RecorderService : Service(), SensorEventListener {
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
+            .apply {
+                if (action != null) addAction(0, if (action == PAUSE) "Pozastavit" else "Pokračovat",
+                    PendingIntent.getService(this@RecorderService, if (action == PAUSE) 1 else 2,
+                        Intent(this@RecorderService, RecorderService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE))
+            }
             .build()
     }
 
@@ -192,6 +231,7 @@ class RecorderService : Service(), SensorEventListener {
             if (id != 0L) publish()
         }
         Live.recording.value = false
+        Live.pausedAt.value = 0L
         super.onDestroy()
     }
 
@@ -199,6 +239,8 @@ class RecorderService : Service(), SensorEventListener {
         const val START = "start"
         const val STOP = "stop"
         const val DISCARD = "discard"
+        const val PAUSE = "pause"
+        const val RESUME = "resume"
         const val REFRESH = "refresh"
     }
 }

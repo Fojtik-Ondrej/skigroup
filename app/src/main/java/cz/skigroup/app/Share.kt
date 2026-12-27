@@ -29,7 +29,7 @@ fun exportGpx(c: Context, id: Long, p: List<Pt>) {
     val f = out(c, "skigroup-$id.gpx")
     f.bufferedWriter().use { w ->
         w.write("""<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Skigroup" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>""")
-        p.forEach { w.write("""<trkpt lat="${it.lat}" lon="${it.lon}"><ele>${String.format(Locale.US, "%.1f", it.alt)}</ele><time>${Instant.ofEpochMilli(it.t)}</time></trkpt>""") }
+        p.forEach { if (it.gap) w.write("</trkseg><trkseg>"); w.write("""<trkpt lat="${it.lat}" lon="${it.lon}"><ele>${String.format(Locale.US, "%.1f", it.alt)}</ele><time>${Instant.ofEpochMilli(it.t)}</time></trkpt>""") }
         w.write("</trkseg></trk></gpx>")
     }
     shareFile(c, f, "application/gpx+xml")
@@ -61,6 +61,7 @@ fun shareImage(c: Context, title: String, rows: List<Pair<String, String>>, p: L
         val scale = minOf(940 / maxOf((lonMax - lonMin) * k, 1e-5), 560 / maxOf(latMax - latMin, 1e-5))
         paint.style = Paint.Style.STROKE; paint.strokeWidth = 6f; paint.color = Color.parseColor("#7CC0FF")
         for (i in 1 until p.size) {
+            if (p[i].gap) continue
             fun x(q: Pt) = (70 + (q.lon - lonMin) * k * scale).toFloat()
             fun y(q: Pt) = (1300 - (q.lat - latMin) * scale).toFloat()
             cv.drawLine(x(p[i - 1]), y(p[i - 1]), x(p[i]), y(p[i]), paint)
