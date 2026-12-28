@@ -2,6 +2,7 @@ package cz.skigroup.app
 
 import android.content.Context
 import android.graphics.PointF
+import android.graphics.RectF
 import kotlin.math.floor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -264,6 +265,26 @@ private fun loadVisiblePistes(c: Context, south: Double, west: Double, north: Do
     }
 }
 
+/** Pojmenovaný bod (restaurace, obchod…) pod prstem; s tolerancí kolem klepnutí. */
+private fun poiAt(m: MapLibreMap, at: LatLng, reach: Float): Poi? {
+    val c = m.projection.toScreenLocation(at)
+    return m.queryRenderedFeatures(RectF(c.x - reach, c.y - reach, c.x + reach, c.y + reach)).mapNotNull { f ->
+        val point = f.geometry() as? org.maplibre.geojson.Point ?: return@mapNotNull null
+        // Body zájmu mají jméno, třídu a pořadí; názvy obcí a vod se vynechávají.
+        if (!f.hasProperty("name") || !f.hasProperty("class") || !f.hasProperty("rank")) return@mapNotNull null
+        val group = f.getStringProperty("class")
+        if (group in NOT_POI) return@mapNotNull null
+        val type = if (f.hasProperty("subclass")) f.getStringProperty("subclass") else group
+        Poi(f.getStringProperty("name"), poiKind(type, group), point.latitude(), point.longitude())
+    }.minByOrNull { p ->
+        val s = m.projection.toScreenLocation(LatLng(p.lat, p.lon))
+        (s.x - c.x) * (s.x - c.x) + (s.y - c.y) * (s.y - c.y)
+    }
+}
+
+private val NOT_POI = setOf("continent", "country", "state", "province", "city", "town", "village", "hamlet", "suburb",
+    "quarter", "neighbourhood", "isolated_dwelling", "island", "ocean", "sea", "lake", "bay", "river")
+
 @Composable
 fun TrackMap(
     points: List<Pt>, here: Pt?, modifier: Modifier = Modifier,
@@ -274,6 +295,7 @@ fun TrackMap(
     route: List<Leg> = emptyList(), onTap: ((Double, Double) -> Unit)? = null,
     routeInset: Int = 0,
     metric: Metric = Metric.SPEED, fit: Boolean = false, center: Pair<Double, Double>? = null,
+    onPoi: ((Poi) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -288,6 +310,7 @@ fun TrackMap(
     val tapped by rememberUpdatedState(onTap)
     val inset by rememberUpdatedState(routeInset)
     val marker by rememberUpdatedState(onMarker)
+    val poi by rememberUpdatedState(onPoi)
     val longPress by rememberUpdatedState(onLongPress)
     val view = remember {
         MapLibre.getInstance(context)
@@ -317,8 +340,10 @@ fun TrackMap(
                 val hit = m.queryRenderedFeatures(m.projection.toScreenLocation(at), "markers")
                     .firstOrNull()?.getStringProperty("id")
                 val own = tapped
+                val show = poi
+                val place = if (own == null && hit == null && show != null) poiAt(m, at, 14f * context.resources.displayMetrics.density) else null
                 if (own != null) own(at.latitude, at.longitude)
-                else if (hit != null) marker(hit) else {
+                else if (hit != null) marker(hit) else if (place != null) show?.invoke(place) else {
                     val tap = Pt(0, at.latitude, at.longitude, 0.0, 0.0, 0.0)
                     val near = current.minByOrNull { Analyzer.distance(it, tap) }
                     pick(near?.takeIf { Analyzer.distance(it, tap) < 60 })

@@ -289,6 +289,7 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
     var mapHeight by remember { mutableIntStateOf(0) }
     var panelHeight by remember { mutableIntStateOf(0) }
     var routes by remember { mutableStateOf(false) }
+    var place by remember { mutableStateOf<Poi?>(null) }
     val inGroup = group && Group.code.value.isNotEmpty()
     val friends = if (inGroup) Group.members.value.filter { it.uid != Group.uid && it.lat != null } else emptyList()
     val pins = if (inGroup) Group.pins.value else emptyList()
@@ -319,7 +320,8 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
             onMarker = { target = it },
             onLongPress = { lat, lon, name -> if (group) pressed = Triple(lat, lon, name) },
             center = if (focus != null) goal else null,
-            selecting = selecting, onSelected = { chosen = it; Offline.selecting.value = false })
+            selecting = selecting, onSelected = { chosen = it; Offline.selecting.value = false },
+            onPoi = if (group && !selecting) ({ place = it; target = null }) else null)
         Column(Modifier.align(Alignment.TopCenter).padding(8.dp)) {
             selected?.let {
                 Card(Modifier.clickable { if (pick != null) pick(null) else own = null }) {
@@ -384,6 +386,9 @@ private fun MapTab(points: List<Pt>, here: Pt?, group: Boolean, focus: String? =
             },
             confirmButton = { TextButton(onClick = { pressed = null }) { Text("Zrušit") } },
         )
+    }
+    place?.let { p ->
+        PoiSheet(p, stops.isNotEmpty(), if (inGroup) ({ newPin = Triple(p.lat, p.lon, p.name) }) else null) { place = null }
     }
     if (routes) RoutesDialog { routes = false }
     newPin?.let { NewPin(it.first, it.second, it.third) { newPin = null } }
