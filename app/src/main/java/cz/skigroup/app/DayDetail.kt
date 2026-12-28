@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
 private fun hm(ms: Long) = "${ms / 3_600_000} h ${ms / 60_000 % 60} min"
 
 @Composable
-fun DayDetail(id: Long, back: () -> Unit) {
+fun DayDetail(id: Long, show: (Long) -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val points = remember(id) { Store.load(context, id) }
     val stats = remember(id) { Analyzer.stats(points) }
@@ -34,7 +34,7 @@ fun DayDetail(id: Long, back: () -> Unit) {
         }
     }
     var page by remember { mutableIntStateOf(0) }
-    var index by remember { mutableIntStateOf(-1) }
+    var index by remember(id) { mutableIntStateOf(-1) }
     var metric by remember { mutableStateOf(Metric.SPEED) }
     var byDistance by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
@@ -44,13 +44,25 @@ fun DayDetail(id: Long, back: () -> Unit) {
     val end = points.lastOrNull()?.t ?: id
     val summary = listOf("Sjezdy" to "${stats.runs}", "Nalyžováno" to km(stats.skiM),
         "Max. rychlost" to "${num(stats.maxKmh)} km/h", "Výškové metry" to "${num(stats.dropM)} m")
+    // Šipky listují záznamy ve stejné složce; seznam je od nejnovějšího.
+    val siblings = remember(id, move) {
+        val folder = Store.folder(context, id)
+        val active = if (Live.recording.value) Store.activeId(context) else 0L
+        Store.ids(context).filter { it != active && Store.folder(context, it) == folder }
+    }
+    val older = siblings.getOrNull(siblings.indexOf(id) + 1)
+    val newer = siblings.getOrNull(siblings.indexOf(id) - 1)
     BackHandler(onBack = back)
 
     @Composable
     fun Bar() = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("‹ Zpět", Modifier.clickable(onClick = back).padding(vertical = 8.dp), color = HEADER_SOFT)
-        if (page == 0) Text("${date(id, "d. M.")}  •  ${km(stats.skiM)}", Modifier.weight(1f), color = Color.White,
-            fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (page == 0) Row(Modifier.weight(1f).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Arrow("‹", older, show)
+            Text("${date(id, "d. M.")} • ${km(stats.skiM)}", Modifier.weight(1f), color = Color.White,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1)
+            Arrow("›", newer, show)
+        }
         else Spacer(Modifier.weight(1f))
         Text("Sdílet", Modifier.clickable { shareImage(context, title, summary, points) }.padding(8.dp), color = HEADER_SOFT)
         Box {
@@ -167,6 +179,17 @@ fun DayDetail(id: Long, back: () -> Unit) {
             dismissButton = { TextButton(onClick = { move = false }) { Text("Zrušit") } },
         )
     }
+}
+
+/** Přepnutí na sousední záznam; když žádný není, šipka ztmavne. */
+@Composable
+private fun Arrow(sign: String, target: Long?, show: (Long) -> Unit) = Box(
+    Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = if (target == null) 0.05f else 0.18f))
+        .clickable(enabled = target != null) { target?.let(show) },
+    contentAlignment = Alignment.Center,
+) {
+    Text(sign, color = Color.White.copy(alpha = if (target == null) 0.25f else 1f),
+        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 }
 
 @Composable

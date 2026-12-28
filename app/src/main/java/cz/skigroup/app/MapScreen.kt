@@ -280,6 +280,9 @@ fun TrackMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var centered by remember { mutableStateOf(false) }
+    // U uloženého záznamu se mapa znovu přizpůsobí, když se přepne na jiný.
+    val track = if (fit) points.firstOrNull()?.t else null
+    var fitted by remember { mutableStateOf<Long?>(null) }
     val current by rememberUpdatedState(points)
     val pick by rememberUpdatedState(onPick)
     val tapped by rememberUpdatedState(onTap)
@@ -379,15 +382,16 @@ fun TrackMap(
         val g = guide?.let { JSONArray().put(line(it.first, it.second, "#D7263D")) } ?: JSONArray()
         (s.getSource("guide") as? GeoJsonSource)?.setGeoJson(collection(g))
     }
-    LaunchedEffect(style, points.isEmpty(), here == null) {
+    LaunchedEffect(style, points.isEmpty(), here == null, track) {
         val target = here ?: points.firstOrNull()
-        if (style != null && !centered && target != null) {
+        if (style != null && (!centered || fitted != track) && target != null) {
             val wide = fit && points.any { Analyzer.distance(it, target) > 100 }
             if (wide) view.post {
                 val bounds = LatLngBounds.Builder().also { b -> points.forEach { b.include(LatLng(it.lat, it.lon)) } }.build()
                 map?.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 60))
             } else map?.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(target.lat, target.lon), 14.0))
             centered = true
+            fitted = track
         }
     }
     var moved by remember(center == null) { mutableStateOf(false) }

@@ -160,7 +160,8 @@ fun WeatherCard() {
     }
     if (open) ModalBottomSheet(onDismissRequest = { open = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+        // Panel drží plnou výšku, aby se při načítání nesmrskl a neprosvítala stránka pod ním.
+        Column(Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Places(chosen(context), ::select)
             if (w == null) Text(if (failed) "Počasí se nepodařilo načíst. Zkontroluj internet, nebo vyber místo."

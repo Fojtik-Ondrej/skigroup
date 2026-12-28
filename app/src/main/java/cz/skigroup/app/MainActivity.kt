@@ -127,7 +127,7 @@ private fun App() {
                 0 -> Ski({ openDay = it; fromHome = true; tab = 3 }) { tab = 2 }
                 1 -> MapTab(Live.points.value, Live.last.value, true, focus)
                 2 -> GroupScreen { focus = it; tab = 1 }
-                3 -> openDay?.let { DayDetail(it) { openDay = null; if (fromHome) { fromHome = false; tab = 0 } } } ?: Days(folder, { folder = it }) { openDay = it }
+                3 -> openDay?.let { DayDetail(it, { other -> openDay = other }) { openDay = null; if (fromHome) { fromHome = false; tab = 0 } } } ?: Days(folder, { folder = it }) { openDay = it }
                 else -> if (maps) OfflineScreen({ maps = false }) { Offline.selecting.value = true; maps = false; tab = 1 }
                     else SettingsTab { maps = true }
             }
