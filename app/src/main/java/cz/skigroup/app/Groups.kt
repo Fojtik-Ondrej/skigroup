@@ -1,5 +1,20 @@
 package cz.skigroup.app
 
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,7 +51,8 @@ fun Dot(color: Color = Color(0xFFE5233D), size: Int = 10) {
 fun GroupSwitcher(modifier: Modifier = Modifier, onHeader: Boolean = false, addGroup: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val code = Group.code.value
-    Box(modifier) {
+    var height by remember { mutableIntStateOf(0) }
+    Box(modifier.onSizeChanged { height = it.height }) {
         Surface(Modifier.fillMaxWidth().height(56.dp).clickable { if (code.isEmpty()) addGroup() else menu = true },
             shape = RoundedCornerShape(18.dp), color = if (onHeader) Color(0x66062344) else MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = if (onHeader) Color.White else MaterialTheme.colorScheme.onSurface,
@@ -46,28 +62,95 @@ fun GroupSwitcher(modifier: Modifier = Modifier, onHeader: Boolean = false, addG
                 Text(if (code.isEmpty()) "Přidat skupinu" else Group.active.title, Modifier.weight(1f),
                     fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (Group.codes.any { it != code && Group.unread(it) > 0 }) Dot()
-                if (code.isNotEmpty()) Text("  ▾")
+                if (code.isNotEmpty()) Caret(menu)
             }
         }
-        GroupMenu(menu, { menu = false }, addGroup)
+        GroupMenu(menu, height, { menu = false }, addGroup)
     }
 }
 
+/** Vyskakovací okno se skupinami: vyroste od tlačítka a řádky přijedou postupně. */
 @Composable
-private fun GroupMenu(open: Boolean, close: () -> Unit, addGroup: () -> Unit) {
+private fun GroupMenu(open: Boolean, below: Int, close: () -> Unit, addGroup: () -> Unit) {
+    val state = remember { MutableTransitionState(false) }
+    state.targetState = open
+    // Okno zůstane, dokud nedoběhne i zavírací animace.
+    if (!state.currentState && !state.targetState) return
+    val transition = updateTransition(state, "skupiny")
+    val shown by transition.animateFloat(
+        transitionSpec = {
+            if (targetState) spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow) else tween(130)
+        }, label = "okno") { if (it) 1f else 0f }
+    val edge = with(LocalDensity.current) { 12.dp.roundToPx() }
     val code = Group.code.value
-    DropdownMenu(open, close) {
-        Group.codes.forEach { c ->
-            DropdownMenuItem(
-                leadingIcon = { Dot(Color(Group.color(c)), 14) },
-                text = { Text(Group.feeds[c]?.title.orEmpty(), fontWeight = if (c == code) FontWeight.Bold else FontWeight.Normal) },
-                trailingIcon = { Group.unread(c).let { if (it > 0) Badge { Text("$it") } } },
-                onClick = { Group.select(c); close() },
-            )
-        }
-        HorizontalDivider()
-        DropdownMenuItem(text = { Text("+ Přidat skupinu") }, onClick = { close(); addGroup() })
+
+    @Composable
+    fun Modifier.slide(order: Int): Modifier {
+        val t by transition.animateFloat(
+            transitionSpec = { if (targetState) tween(220, delayMillis = 60 + order * 45) else tween(90) },
+            label = "řádek") { if (it) 1f else 0f }
+        return graphicsLayer { alpha = t; translationY = (1f - t) * -14.dp.toPx() }
     }
+
+    // Okraj kolem karty dává místo stínu, o něj se okno posune zpátky.
+    Popup(offset = IntOffset(-edge, below - edge / 3), onDismissRequest = close, properties = PopupProperties(focusable = true)) {
+        Surface(
+            Modifier.padding(12.dp).width(288.dp).graphicsLayer {
+                alpha = shown.coerceIn(0f, 1f)
+                scaleX = 0.82f + 0.18f * shown
+                scaleY = 0.6f + 0.4f * shown
+                transformOrigin = TransformOrigin(0.15f, 0f)
+            },
+            shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column {
+                Text("Tvoje skupiny", Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color(0xFF062344), Color(0xFF0B5CAD))))
+                    .padding(horizontal = 18.dp, vertical = 12.dp), color = Color.White, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    Group.codes.forEachIndexed { i, c ->
+                        val chosen = c == code
+                        Row(Modifier.slide(i).padding(vertical = 3.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                            .background(if (chosen) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                            .clickable { Group.select(c); close() }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val title = Group.feeds[c]?.title.orEmpty()
+                            Box(Modifier.size(38.dp).clip(CircleShape).background(Color(Group.color(c))), Alignment.Center) {
+                                Text(title.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Black)
+                            }
+                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                                val text = if (chosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                Text(title, color = text, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(members(Group.feeds[c]?.members?.value?.size ?: 0), color = text.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.labelMedium)
+                            }
+                            val unread = Group.unread(c)
+                            if (unread > 0) Badge { Text("$unread") }
+                            else if (chosen) Text("✓", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+                HorizontalDivider()
+                Row(Modifier.slide(Group.codes.size).fillMaxWidth().clickable { close(); addGroup() }
+                    .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(38.dp).border(1.5.dp, MaterialTheme.colorScheme.secondary, CircleShape), Alignment.Center) {
+                        Text("+", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.titleLarge)
+                    }
+                    Text("Přidat skupinu", Modifier.padding(start = 12.dp), color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/** Šipka přepínače se při otevření otočí. */
+@Composable
+private fun Caret(open: Boolean, color: Color = Color.Unspecified) {
+    val turn by animateFloatAsState(if (open) 180f else 0f, label = "šipka")
+    Text("▾", Modifier.padding(start = 8.dp).graphicsLayer { rotationZ = turn }, color = color)
 }
 
 /** Záhlaví záložky Skupina: přepínač skupin, kód, pozvánka a nastavení. */
@@ -77,20 +160,22 @@ fun GroupHeader(addGroup: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     val code = Group.code.value
+    var height by remember { mutableIntStateOf(0) }
     BlueHeader {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).onSizeChanged { height = it.height }) {
                 Column(Modifier.fillMaxWidth().clickable { menu = true }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Dot(Color(Group.color(code)), 14)
-                        Text(Group.active.title + " ▾", Modifier.padding(start = 8.dp).weight(1f, false), color = Color.White,
+                        Text(Group.active.title, Modifier.padding(start = 8.dp).weight(1f, false), color = Color.White,
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
+                        Caret(menu, Color.White)
                         if (Group.codes.any { it != code && Group.unread(it) > 0 }) Box(Modifier.padding(start = 6.dp)) { Dot() }
                     }
                     Text("${members(Group.members.value.size)}  •  kód $code", style = MaterialTheme.typography.bodySmall, color = HEADER_SOFT)
                 }
-                GroupMenu(menu, { menu = false }, addGroup)
+                GroupMenu(menu, height, { menu = false }, addGroup)
             }
             val white = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
             OutlinedButton(onClick = { shareText(context, "Přidej se do mé skupiny ${Group.active.title} v aplikaci Skigroup. Kód: $code\nhttps://github.com/Fojtik-Ondrej/skigroup/releases/latest") },
